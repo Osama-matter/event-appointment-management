@@ -3,10 +3,11 @@ import { useParams, Link } from "react-router-dom";
 import Layout from "../../components/Layout";
 import { medicalPatientService, visitService, doctorService } from "../../services/api";
 import { toast } from "react-hot-toast";
-import { ArrowLeft, Plus, Activity } from "lucide-react";
+import { ArrowLeft, Plus, Activity, FileDown } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 
 import { EMPTY_VISIT_FORM, resolveUploadUrl } from "./utils";
+import { generateMedicationAdministrationPdf } from "./prescriptionPdf";
 import EncounterDetailsSection from "./EncounterDetailsSection";
 import PatientBackgroundSection from "./PatientBackgroundSection";
 import VitalsSection from "./VitalsSection";
@@ -32,6 +33,7 @@ const MedicalRecordPage = () => {
     const [viewMode, setViewMode] = useState("history");
     const [selectedVisit, setSelectedVisit] = useState(null);
     const [loadingChart, setLoadingChart] = useState(false);
+    const [generatingPrescription, setGeneratingPrescription] = useState(false);
 
     const [visitData, setVisitData] = useState(EMPTY_VISIT_FORM);
     // ✅ FIX: track whether we're editing so loadDoctors doesn't override visitData
@@ -238,6 +240,57 @@ const MedicalRecordPage = () => {
     };
 
     // ─── Lists Management ───
+    const handleGenerateMedicationAdministration = async () => {
+        const latestVisitSummary = [...visits]
+            .sort((a, b) => new Date(b.visitDate) - new Date(a.visitDate))
+            .find((visit) =>
+                (visit.prescriptions || []).some(
+                    (item) =>
+                        item?.medicationName?.trim() ||
+                        item?.dosage?.trim() ||
+                        item?.instructions?.trim() ||
+                        item?.duration?.trim()
+                )
+            );
+
+        if (!latestVisitSummary) {
+            toast.error("No saved Medication & Administration found for this patient.");
+            return;
+        }
+
+        setGeneratingPrescription(true);
+        const loadingToast = toast.loading("Generating Medication & Administration PDF...");
+        try {
+            const response = await visitService.getById(latestVisitSummary.id);
+            const latestVisit = response.data;
+            const hasPrescription = (latestVisit?.prescriptions || []).some(
+                (item) =>
+                    item?.medicationName?.trim() ||
+                    item?.dosage?.trim() ||
+                    item?.instructions?.trim() ||
+                    item?.duration?.trim()
+            );
+
+            if (!hasPrescription) {
+                toast.error("The latest visit does not contain printable medications.", { id: loadingToast });
+                return;
+            }
+
+            await generateMedicationAdministrationPdf({
+                patient,
+                visit: latestVisit,
+                logoSrc: "/favicon.ico",
+            });
+
+            toast.success("Medication & Administration PDF generated.", { id: loadingToast });
+        } catch (error) {
+            console.error("Medication PDF generation failed", error);
+            toast.error("Failed to generate Medication & Administration PDF.", { id: loadingToast });
+        } finally {
+            setGeneratingPrescription(false);
+        }
+    };
+
     const addDiagnosisRow = () =>
         setVisitData((prev) => ({ ...prev, diagnoses: [...prev.diagnoses, { icd10Code: "", description: "" }] }));
     const updateDiagnosis = (index, field, value) => {
@@ -348,7 +401,8 @@ const MedicalRecordPage = () => {
 
     const handleSubmitVisit = async (e) => {
         e.preventDefault();
-        if (!visitData.doctorId) {
+        const effectiveDoctorId = visitData.doctorId || doctors[0]?.id || "";
+        if (!effectiveDoctorId) {
             toast.error("Please select a doctor");
             return;
         }
@@ -380,9 +434,9 @@ const MedicalRecordPage = () => {
 
         const payload = {
             patientId: id,
-            doctorId: visitData.doctorId,
-            visitType: visitData.visitType,
-            visitDate: new Date(visitData.visitDate).toISOString(),
+            doctorId: effectiveDoctorId,
+            visitType: visitData.visitType || 1,
+            visitDate: new Date(visitData.visitDate || new Date().toISOString()).toISOString(),
             symptoms: visitData.symptoms,
             notes: visitData.notes,
 
@@ -431,26 +485,46 @@ const MedicalRecordPage = () => {
                 }
                 : null,
 
-            diagnoses: visitData.diagnoses.filter((d) => d.description.trim() !== ""),
-            prescriptions: visitData.prescriptions.filter((p) => p.medicationName.trim() !== ""),
-            labOrders: visitData.labOrders.filter((l) => l.testName.trim() !== ""),
-            imagingOrders: visitData.imagingOrders.filter(
-                (i) => i.imagingType.trim() !== "" || i.bodyPart.trim() !== ""
-            ),
+            diagnoses: visitData.diagnoses
+                .filter((d) => d.icd10Code?.trim() || d.description?.trim())
+                .map((d) => ({
+                    icd10Code: d.icd10Code || "",
+                    description: d.description || "",
+                })),
+            prescriptions: visitData.prescriptions
+                .filter((p) => p.medicationName?.trim() || p.dosage?.trim() || p.instructions?.trim() || p.duration?.trim())
+                .map((p) => ({
+                    medicationName: p.medicationName || "",
+                    dosage: p.dosage || "",
+                    instructions: p.instructions || "",
+                    duration: p.duration || "",
+                })),
+            labOrders: visitData.labOrders
+                .filter((l) => l.testName?.trim())
+                .map((l) => ({
+                    testName: l.testName || "",
+                })),
+            imagingOrders: visitData.imagingOrders
+                .filter((i) => i.imagingType?.trim() || i.bodyPart?.trim() || i.imageUrl || i.imageData)
+                .map((i) => ({
+                    imagingType: i.imagingType || "",
+                    bodyPart: i.bodyPart || "",
+                    imageData: i.imageData || null,
+                    imageUrl: i.imageUrl || null,
+                })),
             results: visitData.results
                 .filter(
                     (r) =>
-                        r.labResult.trim() !== "" ||
-                        r.imagingResult.trim() !== "" ||
-                        r.otherResult.trim() !== "" ||
+                        r.labResult?.trim() !== "" ||
+                        r.imagingResult?.trim() !== "" ||
+                        r.otherResult?.trim() !== "" ||
                         r.imageUrl
                 )
                 .map((r) => ({
-                    labResult: r.labResult,
-                    imagingResult: r.imagingResult,
-                    otherResult: r.otherResult,
-                    imageData: r.imageData,
-                    imageUrl: r.imageUrl,
+                    labResult: r.labResult || "",
+                    imagingResult: r.imagingResult || "",
+                    otherResult: r.otherResult || "",
+                    imageUrl: r.imageUrl || "",
                 })),
         };
 
@@ -481,8 +555,19 @@ const MedicalRecordPage = () => {
                 visitDate: new Date().toISOString().substring(0, 16),
             }));
         } catch (err) {
-            toast.error("Error saving clinical record");
-            console.error(err);
+            const apiMessage =
+                err?.response?.data?.detail ||
+                err?.response?.data?.title ||
+                err?.response?.data?.message ||
+                err?.message ||
+                "Error saving clinical record";
+            toast.error(apiMessage);
+            console.error("Medical record save failed", {
+                status: err?.response?.status,
+                data: err?.response?.data,
+                payload,
+                error: err,
+            });
         } finally {
             setSubmitting(false);
         }
@@ -507,28 +592,28 @@ const MedicalRecordPage = () => {
 
     return (
         <Layout title={`${patient.name} - Clinical Record`}>
-            <div className="max-w-[1300px] mx-auto space-y-8 pb-40">
+            <div className="mx-auto max-w-[1300px] space-y-8 overflow-x-hidden pb-40">
 
                 {/* Top Header */}
-                <div className="flex items-center justify-between">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <Link
                         to="/patients"
-                        className="flex items-center gap-2 text-slate-400 hover:text-primary transition-colors font-bold bg-surface px-4 py-2 border border-outline rounded-xl hover:shadow-sm"
+                        className="flex w-full items-center justify-center gap-2 rounded-xl border border-outline bg-surface px-4 py-2 text-center font-bold text-slate-400 transition-colors hover:text-primary hover:shadow-sm sm:w-auto"
                     >
                         <ArrowLeft className="w-4 h-4" /> Patients Directory
                     </Link>
 
-                    <div className="flex bg-surface border border-outline rounded-xl p-1 shadow-sm">
+                    <div className="flex w-full overflow-hidden rounded-xl border border-outline bg-surface p-1 shadow-sm sm:w-auto">
                         <button
                             onClick={() => setViewMode("history")}
-                            className={`px-6 py-2.5 rounded-lg text-sm font-bold transition-all ${viewMode === "history" ? "bg-primary text-white shadow-md" : "text-on-surface-variant hover:bg-surface-alt"
+                            className={`flex-1 rounded-lg px-4 py-2.5 text-sm font-bold transition-all sm:flex-none sm:px-6 ${viewMode === "history" ? "bg-primary text-white shadow-md" : "text-on-surface-variant hover:bg-surface-alt"
                                 }`}
                         >
                             History Log
                         </button>
                         <button
                             onClick={() => setViewMode("new-visit")}
-                            className={`px-6 py-2.5 rounded-lg text-sm font-bold transition-all flex items-center gap-2 ${viewMode === "new-visit"
+                            className={`flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-bold transition-all sm:flex-none sm:px-6 ${viewMode === "new-visit"
                                 ? "bg-emerald-500 text-white shadow-md"
                                 : "text-emerald-500 hover:bg-emerald-500/10"
                                 }`}
@@ -539,16 +624,27 @@ const MedicalRecordPage = () => {
                 </div>
 
                 {/* Patient Profile Card */}
-                <div className="bg-surface border border-outline p-8 rounded-[2rem] flex flex-wrap justify-between items-center gap-6 shadow-sm relative overflow-hidden">
+                <div className="relative flex flex-wrap items-center justify-between gap-4 overflow-hidden rounded-[2rem] border border-outline bg-surface p-5 shadow-sm sm:gap-6 sm:p-8">
                     <div className="absolute right-0 top-0 w-64 h-64 bg-primary/5 blur-3xl rounded-full" />
-                    <div className="relative z-10">
-                        <h1 className="text-4xl font-black text-on-surface mb-3 flex items-center gap-4">
-                            <span className="w-12 h-12 bg-primary/10 text-primary rounded-2xl flex items-center justify-center border border-primary/20 shadow-inner">
+                    <div className="relative z-10 min-w-0 flex-1">
+                        <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+                            <h1 className="min-w-0 flex-1 text-2xl font-black text-on-surface sm:text-4xl">
+                            <span className="mr-3 inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-primary/20 bg-primary/10 text-primary shadow-inner align-middle sm:h-12 sm:w-12">
                                 {patient.gender === 1 ? "👨" : patient.gender === 2 ? "👩" : "👤"}
                             </span>
-                            {patient.name}
-                        </h1>
-                        <div className="flex gap-6 text-on-surface-variant font-medium">
+                            <span className="inline-block max-w-full break-words align-middle">{patient.name}</span>
+                            </h1>
+                            <button
+                                type="button"
+                                onClick={handleGenerateMedicationAdministration}
+                                disabled={generatingPrescription}
+                                className="inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-primary/15 bg-primary px-4 py-3 text-sm font-black text-white shadow-lg shadow-primary/20 transition-all hover:-translate-y-0.5 hover:shadow-primary/35 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
+                            >
+                                <FileDown className="h-4 w-4" />
+                                {generatingPrescription ? "Generating..." : "Generate Medication & Administration"}
+                            </button>
+                        </div>
+                        <div className="flex flex-col gap-2 text-sm font-medium text-on-surface-variant sm:flex-row sm:flex-wrap sm:gap-6">
                             <span className="flex items-center gap-2">
                                 <div className="w-2 h-2 rounded-full bg-primary/40" /> {patient.phone}
                             </span>
@@ -608,6 +704,7 @@ const MedicalRecordPage = () => {
                             addImagingRow={addImagingRow}
                             updateImaging={updateImaging}
                             removeImaging={removeImaging}
+                            handleFileChange={handleFileChange}
                         />
                         <TestResultsSection
                             visitData={visitData}

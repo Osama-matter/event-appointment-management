@@ -30,4 +30,9 @@
     <ProjectReference Include="..\ClinicBookingSystem.Application\ClinicBookingSystem.Application.csproj" />
     <ProjectReference Include="..\ClinicBookingSystem.Domain\ClinicBookingSystem.Domain.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Update="External data\medicines_data_updated.csv.xlsx">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
 </Project>

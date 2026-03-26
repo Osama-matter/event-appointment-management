@@ -1,88 +1,156 @@
-import React, { useState, useEffect } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import React, { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { useLanguage } from "../context/LanguageContext";
-import { doctorService, appointmentService, clinicService, getFileUrl } from "../services/api";
+import { appointmentService, clinicService, doctorService, getFileUrl } from "../services/api";
 import { toast } from "react-hot-toast";
-import { Calendar, Clock, User, Phone, Mail, ChevronRight, CheckCircle2, ArrowLeft, Loader2, Building2 } from "lucide-react";
+import {
+  ArrowLeft,
+  Building2,
+  Calendar,
+  CheckCircle2,
+  ChevronRight,
+  Clock,
+  Loader2,
+  Mail,
+  Phone,
+  QrCode,
+  ScanLine,
+  Ticket,
+  User,
+} from "lucide-react";
+
+const StepBar = ({ step }) => (
+  <div className="flex items-center gap-2">
+    {[1, 2, 3, 4, 5].map((s) => (
+      <div
+        key={s}
+        className={`h-1.5 w-10 rounded-full transition-all ${step >= s ? "bg-primary" : "bg-slate-200 dark:bg-slate-700"}`}
+      />
+    ))}
+  </div>
+);
 
 const GuestBookingPage = () => {
-  const navigate = useNavigate();
-  const [step, setStep] = useState(1);
   const { t, lang, isRtl } = useLanguage();
+  const isAr = lang === "ar";
+  const publicHost = "https://mattarclinic.vercel.app";
+
+  const [step, setStep] = useState(1);
+  const [loading, setLoading] = useState(false);
   const [clinics, setClinics] = useState([]);
   const [doctors, setDoctors] = useState([]);
-  const [loading, setLoading] = useState(false);
   const [slots, setSlots] = useState([]);
-  
-  const isAr = lang === "ar";
-  // Selections
   const [selectedClinic, setSelectedClinic] = useState(null);
   const [selectedDoctor, setSelectedDoctor] = useState(null);
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split("T")[0]);
   const [selectedSlot, setSelectedSlot] = useState(null);
-  
-  // Form
-  const [formData, setFormData] = useState({ name: "", phone: "", email: "", notes: "" });
   const [bookingResult, setBookingResult] = useState(null);
+  const [formData, setFormData] = useState({ name: "", phone: "", email: "", notes: "" });
+
+  const qrLookupUrl = useMemo(() => {
+    if (!bookingResult) return "";
+
+    const params = new URLSearchParams({
+      ref: bookingResult.bookingReference,
+      phone: formData.phone || "",
+      name: formData.name || "",
+    });
+
+    return `${publicHost}/appointments/lookup?${params.toString()}`;
+  }, [bookingResult, formData.name, formData.phone]);
+
+  const qrImageUrl = useMemo(() => {
+    if (!qrLookupUrl) return "";
+    return `https://api.qrserver.com/v1/create-qr-code/?size=280x280&margin=12&data=${encodeURIComponent(qrLookupUrl)}`;
+  }, [qrLookupUrl]);
+
+  const qrDownloadName = useMemo(() => {
+    const reference = bookingResult?.bookingReference || "booking";
+    return `booking-qr-${reference}.png`;
+  }, [bookingResult]);
+
+  const dateOptions = useMemo(() => {
+    const today = new Date();
+
+    return Array.from({ length: 7 }, (_, index) => {
+      const date = new Date(today);
+      date.setDate(today.getDate() + index);
+
+      return {
+        value: date.toISOString().split("T")[0],
+        dayLabel: new Intl.DateTimeFormat(lang, { weekday: "short" }).format(date),
+        dateLabel: new Intl.DateTimeFormat(lang, { day: "numeric", month: "short" }).format(date),
+        isToday: index === 0,
+      };
+    });
+  }, [lang]);
 
   useEffect(() => {
-    loadClinics();
-  }, []);
+    const loadClinics = async () => {
+      try {
+        setLoading(true);
+        const res = await clinicService.getAll();
+        setClinics(res.data || []);
+      } catch {
+        toast.error(isAr ? "فشل تحميل العيادات" : "Failed to load clinics");
+      } finally {
+        setLoading(false);
+      }
+    };
 
-  const loadClinics = async () => {
-    try {
-      setLoading(true);
-      const res = await clinicService.getAll();
-      setClinics(res.data);
-    } catch (err) {
-      toast.error(isAr ? "فشل تحميل العيادات" : "Failed to load clinics");
-    } finally {
-      setLoading(false);
-    }
-  };
+    loadClinics();
+  }, [isAr]);
 
   const loadDoctors = async () => {
     try {
       setLoading(true);
       const res = await doctorService.getAll();
-      setDoctors(res.data);
-    } catch (err) {
+      setDoctors(res.data || []);
+    } catch {
       toast.error(isAr ? "فشل تحميل الأطباء" : "Failed to load doctors");
     } finally {
       setLoading(false);
     }
   };
 
-  const handleSelectClinic = (clinic) => {
-    setSelectedClinic(clinic);
-    clinicService.setSelectedClinicId(clinic.id);
-    setStep(2);
-    loadDoctors();
-  };
-
-  const loadSlots = async () => {
-    if (!selectedDoctor || !selectedDate) return;
+  const loadSlots = async (doctorId, dateValue) => {
     try {
       setLoading(true);
-      // Send full ISO datetime so ASP.NET DateTime binder can parse it correctly
-      const dateParam = selectedDate.includes('T') ? selectedDate : `${selectedDate}T00:00:00`;
-      const res = await doctorService.getAvailableSlots(selectedDoctor.id, { date: dateParam });
+      const dateParam = dateValue.includes("T") ? dateValue : `${dateValue}T00:00:00`;
+      const res = await doctorService.getAvailableSlots(doctorId, { date: dateParam });
       setSlots(res.data || []);
-    } catch (err) {
-      toast.error("Failed to load time slots");
+    } catch {
+      toast.error(isAr ? "فشل تحميل المواعيد" : "Failed to load time slots");
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (step === 3) loadSlots();
-  }, [selectedDoctor, selectedDate, step]);
+    if (step === 3 && selectedDoctor?.id) {
+      loadSlots(selectedDoctor.id, selectedDate);
+    }
+  }, [step, selectedDoctor, selectedDate]);
+
+  const handleClinicSelect = async (clinic) => {
+    setSelectedClinic(clinic);
+    clinicService.setSelectedClinicId(clinic.id);
+    setStep(2);
+    await loadDoctors();
+  };
+
+  const handleDateChange = (value) => {
+    setSelectedDate(value);
+    setSelectedSlot(null);
+  };
 
   const handleBook = async (e) => {
     e.preventDefault();
-    if (!formData.name || !formData.phone) return toast.error("Name and Phone are required");
-    
+    if (!formData.name.trim() || !formData.phone.trim()) {
+      toast.error(isAr ? "الاسم ورقم الهاتف مطلوبان" : "Name and phone are required");
+      return;
+    }
+
     try {
       setLoading(true);
       const payload = {
@@ -91,12 +159,12 @@ const GuestBookingPage = () => {
         patientPhone: formData.phone,
         patientEmail: formData.email,
         slotDateTime: selectedSlot.start,
-        notes: formData.notes
+        notes: formData.notes,
       };
       const res = await appointmentService.publicBook(payload);
       setBookingResult(res.data);
       setStep(5);
-      toast.success("Appointment booked successfully!");
+      toast.success(isAr ? "تم الحجز بنجاح" : "Appointment booked successfully!");
     } catch (err) {
       const msg = err.response?.data?.detail || err.response?.data?.message || "Failed to book appointment";
       toast.error(msg);
@@ -105,321 +173,410 @@ const GuestBookingPage = () => {
     }
   };
 
-  // ── Render ─────────────────────────────────────────────────────────
   return (
-    <div className="min-h-screen mesh-gradient noise-bg selection:bg-primary/20 py-12 px-4 sm:px-6" dir={isRtl ? "rtl" : "ltr"}>
-      <div className="max-w-3xl mx-auto">
-        
-        {/* Header */}
-        <div className="flex items-center justify-between mb-8">
-          <Link to="/" className="flex items-center gap-2 text-slate-500 hover:text-primary transition-colors font-bold text-sm">
-            <ArrowLeft className={`w-4 h-4 ${isRtl ? 'rotate-180' : ''}`} /> {t('backToHome')}
+    <div className="min-h-screen bg-[radial-gradient(circle_at_top,_rgba(37,99,235,0.14),_transparent_35%),linear-gradient(180deg,#f8fbff_0%,#eef4ff_100%)] px-4 py-10 dark:bg-[radial-gradient(circle_at_top,_rgba(37,99,235,0.18),_transparent_35%),linear-gradient(180deg,#020617_0%,#0f172a_100%)] sm:px-6" dir={isRtl ? "rtl" : "ltr"}>
+      <div className="mx-auto max-w-5xl">
+        <div className="mb-8 flex items-center justify-between gap-4">
+          <Link to="/" className="inline-flex items-center gap-2 text-sm font-black text-slate-500 transition-colors hover:text-primary dark:text-slate-300">
+            <ArrowLeft className={`h-4 w-4 ${isRtl ? "rotate-180" : ""}`} />
+            {t("backToHome")}
           </Link>
-          <div className="flex items-center gap-2">
-            {[1, 2, 3, 4, 5].map(s => (
-              <div key={s} className={`h-1.5 w-10 rounded-full transition-all ${step >= s ? "bg-primary" : "bg-slate-200"}`} />
-            ))}
-          </div>
+          <StepBar step={step} />
         </div>
 
-        <div className="glass rounded-[2rem] lg:rounded-[2.5rem] p-5 sm:p-6 lg:p-12 shadow-2xl shadow-primary/5 border border-outline">
+        <div className="overflow-hidden rounded-[2rem] border border-white/70 bg-white/85 shadow-[0_30px_80px_-35px_rgba(37,99,235,0.45)] backdrop-blur dark:border-white/10 dark:bg-slate-950/85">
+          <div className="border-b border-slate-200 bg-[linear-gradient(135deg,rgba(2,6,23,1)_0%,rgba(15,23,42,1)_62%,rgba(37,99,235,0.92)_100%)] px-6 py-8 text-white dark:border-white/10 sm:px-10">
+            <p className="mb-3 inline-flex rounded-full border border-white/10 bg-white/10 px-3 py-1 text-[10px] font-black uppercase tracking-[0.22em] text-blue-100">
+              {isAr ? "حجز المرضى" : "Guest Booking"}
+            </p>
+            <h1 className="text-3xl font-black sm:text-4xl">{isAr ? "احجز موعدك بسهولة" : "Book Your Appointment"}</h1>
+            <p className="mt-3 max-w-2xl text-sm font-medium text-slate-200 sm:text-base">
+              {isAr ? "اختَر العيادة والطبيب والموعد ثم أكمل بياناتك. بعد الحجز سنعرض QR لسهولة الاستعلام في العيادة." : "Choose clinic, doctor, and time, then complete your details. After booking, a QR code will be shown for quick clinic lookup."}
+            </p>
+          </div>
 
-          {/* Step 1: Select Clinic */}
-          {step === 1 && (
-            <div className="animate-fade-in">
-              <div className="flex items-center justify-between mb-10">
+          <div className="px-6 py-8 sm:px-10">
+            {step === 1 && (
+              <div className="space-y-6">
                 <div>
-                  <h2 className="text-3xl font-headline font-black text-slate-900 dark:text-white mb-2">{isAr ? "اختر العيادة" : "Choose Clinic"}</h2>
-                  <p className="text-slate-500 dark:text-slate-400 font-medium">{isAr ? "اختر العيادة التي ترغب بحجز موعد فيها" : "Select the clinic you want to visit"}</p>
+                  <h2 className="text-2xl font-black text-slate-900">{isAr ? "اختيار العيادة" : "Choose Clinic"}</h2>
+                  <p className="mt-2 text-sm font-medium text-slate-500">{isAr ? "ابدأ بتحديد العيادة المناسبة." : "Start by selecting the clinic."}</p>
                 </div>
+
+                {loading ? (
+                  <div className="flex h-56 flex-col items-center justify-center rounded-[1.75rem] border border-dashed border-slate-200 bg-slate-50">
+                    <Loader2 className="mb-4 h-10 w-10 animate-spin text-primary" />
+                    <p className="text-sm font-bold text-slate-500">{isAr ? "جارٍ التحميل..." : "Loading clinics..."}</p>
+                  </div>
+                ) : (
+                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    {clinics.map((clinic) => (
+                      <button
+                        key={clinic.id}
+                        onClick={() => handleClinicSelect(clinic)}
+                        className="group overflow-hidden rounded-[1.75rem] border border-slate-200 bg-white p-6 text-start shadow-sm transition-all hover:-translate-y-1 hover:border-primary/35 hover:shadow-xl"
+                      >
+                        <div className="mb-5 flex h-16 w-16 items-center justify-center overflow-hidden rounded-2xl bg-slate-100">
+                          {clinic.clinicImageUrl ? (
+                            <img src={getFileUrl(clinic.clinicImageUrl)} alt={clinic.name} className="h-full w-full object-cover" />
+                          ) : clinic.logoUrl ? (
+                            <img src={getFileUrl(clinic.logoUrl)} alt={clinic.name} className="h-full w-full object-cover" />
+                          ) : (
+                            <Building2 className="h-8 w-8 text-primary" />
+                          )}
+                        </div>
+                        <h3 className="text-lg font-black text-slate-900 transition-colors group-hover:text-primary">{clinic.name}</h3>
+                        <p className="mt-2 text-xs font-bold uppercase tracking-[0.16em] text-slate-400">{clinic.subdomain || "General Service"}</p>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
-              
-              {loading ? (
-                <div className="h-64 flex flex-col items-center justify-center text-on-surface-variant">
-                  <Loader2 className="w-10 h-10 animate-spin mb-4 text-primary" />
-                  <p className="font-medium">{isAr ? "جاري تحميل العيادات..." : "Finding clinics..."}</p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-6">
-                  {clinics.map(c => (
-                    <button key={c.id} onClick={() => handleSelectClinic(c)}
-                      className="group relative flex flex-col items-center p-6 sm:p-8 rounded-[2rem] bg-surface border border-outline hover:border-primary/40 hover:shadow-2xl hover:shadow-primary/10 hover:-translate-y-2 transition-all duration-500 overflow-hidden text-center shadow-sm">
-                      
-                      <div className="absolute -top-12 -right-12 w-32 h-32 bg-primary/5 rounded-full blur-2xl group-hover:bg-primary/10 transition-colors" />
-                      
-                      <div className="w-20 h-20 rounded-2xl bg-slate-100 flex items-center justify-center mb-6 group-hover:rotate-6 transition-transform overflow-hidden">
-                        {c.clinicImageUrl ? (
-                          <img src={getFileUrl(c.clinicImageUrl)} alt={c.name} className="w-full h-full object-cover" />
-                        ) : c.logoUrl ? (
-                          <img src={getFileUrl(c.logoUrl)} alt={c.name} className="w-full h-full object-cover rounded-2xl" />
-                        ) : (
-                          <Building2 className="w-10 h-10 text-primary" />
-                        )}
-                      </div>
+            )}
 
-                      <h3 className="font-headline font-black text-xl text-slate-900 dark:text-white mb-2 group-hover:text-primary transition-colors">{c.name}</h3>
-                      <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">{c.subdomain || "General Service"}</p>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {step === 2 && (
-            <div className="animate-fade-in">
-                <div className="flex flex-wrap items-center justify-between gap-6 mb-10">
+            {step === 2 && (
+              <div className="space-y-6">
+                <div className="flex flex-wrap items-center justify-between gap-4">
                   <div>
-                    <h2 className="text-3xl font-headline font-black text-slate-900 dark:text-white mb-2">{t('chooseDoctor')}</h2>
-                    <p className="text-slate-500 dark:text-slate-400 font-medium">{t('selectSpecialistSubtitle')}</p>
+                    <h2 className="text-2xl font-black text-slate-900">{t("chooseDoctor")}</h2>
+                    <p className="mt-2 text-sm font-medium text-slate-500">{selectedClinic?.name}</p>
                   </div>
-                  <button onClick={() => setStep(1)} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-bold transition-all">{isAr ? "تغيير العيادة" : "Change Clinic"}</button>
-                </div>
-              
-              {loading ? (
-                <div className="h-64 flex flex-col items-center justify-center text-on-surface-variant">
-                  <Loader2 className="w-10 h-10 animate-spin mb-4 text-primary" />
-                  <p className="font-medium">Finding our best specialists...</p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-6">
-                  {doctors.map(d => (
-                    <button key={d.id} onClick={() => { setSelectedDoctor(d); setStep(3); }}
-                      className="group relative flex flex-col items-center p-5 sm:p-6 lg:p-8 rounded-[2rem] lg:rounded-[2.5rem] bg-surface border border-outline hover:border-primary/40 hover:shadow-2xl hover:shadow-primary/10 hover:-translate-y-2 transition-all duration-700 overflow-hidden text-center shadow-sm">
-                      
-                      {/* Card background decoration */}
-                      <div className="absolute -top-12 -right-12 w-32 h-32 bg-primary/5 rounded-full blur-2xl group-hover:bg-primary/10 transition-colors" />
-                      
-                      <div className="relative mb-6">
-                        <div className="w-24 h-24 rounded-3xl bg-slate-100 p-1 group-hover:rotate-6 transition-transform duration-500">
-                          <div className="w-full h-full rounded-[1.25rem] bg-white overflow-hidden border-2 border-white flex items-center justify-center shadow-inner">
-                            {d.photo ? (
-                              <img src={getFileUrl(d.photo)} alt={d.name} className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500" />
-                            ) : (
-                              <div className="text-primary font-black text-3xl">{d.name.charAt(0)}</div>
-                            )}
-                          </div>
-                        </div>
-                        <div className="absolute -bottom-1 -right-1 w-8 h-8 bg-green-500 border-4 border-white rounded-full flex items-center justify-center shadow-lg">
-                          <CheckCircle2 className="w-4 h-4 text-white" />
-                        </div>
-                      </div>
-
-                      <div className="relative">
-                        <h3 className="font-headline font-black text-xl text-slate-900 dark:text-white mb-1 group-hover:text-primary transition-colors">Dr. {d.name}</h3>
-                        <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-4">{d.specialty}</p>
-                        
-                        <div className="inline-flex items-center gap-2 px-4 py-2 bg-slate-50 rounded-full text-[10px] font-bold text-slate-600 group-hover:bg-primary group-hover:text-white transition-all">
-                          {t('selectSpecialist')} 
-                          <ChevronRight className={`w-3 h-3 ${isRtl ? 'rotate-180' : ''}`} />
-                        </div>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {step === 3 && (
-            <div className="animate-fade-in">
-              <div className="flex flex-wrap items-center justify-between gap-6 mb-10">
-                <div>
-                  <h2 className="text-3xl font-headline font-black text-slate-900 dark:text-white mb-2">{t('selectTime')}</h2>
-                  <p className="text-slate-500 dark:text-slate-400 font-medium">{isAr ? "الحجز مع" : "Booking with"} <span className="font-bold text-primary">Dr. {selectedDoctor?.name}</span></p>
-                </div>
-                <button onClick={() => setStep(2)} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-bold transition-all">{t('changeDoctor') || (isAr ? "تغيير الطبيب" : "Change Doctor")}</button>
-              </div>
-
-              <div className="mb-8">
-                <label className="block text-[10px] font-black uppercase tracking-widest text-slate-400 mb-4 px-1">{isAr ? "فلتر باليوم" : "Quick Day Filter"}</label>
-                <div className="flex flex-wrap gap-2">
-                  {[0, 1, 2, 3, 4, 5, 6].map(d => {
-                    const dayNamesShort = isAr 
-                      ? ["ح", "ن", "ث", "ر", "خ", "ج", "س"]
-                      : ["S", "M", "T", "W", "T", "F", "S"];
-                    
-                    const handleDayFilter = () => {
-                      const today = new Date();
-                      const currentDay = today.getDay();
-                      let diff = d - currentDay;
-                      if (diff <= 0) diff += 7; // If today or past, go to next week's occurrence
-                      
-                      const targetDate = new Date();
-                      targetDate.setDate(today.getDate() + diff);
-                      setSelectedDate(targetDate.toISOString().split("T")[0]);
-                    };
-
-                    const isCurrentDay = new Date(selectedDate).getDay() === d;
-                    
-                    return (
-                      <button key={d} onClick={handleDayFilter}
-                        className={`w-10 h-10 sm:w-12 sm:h-12 rounded-2xl font-black text-xs transition-all border flex items-center justify-center
-                          ${isCurrentDay 
-                            ? "bg-primary text-white border-primary shadow-lg shadow-primary/20 scale-110" 
-                            : "bg-white dark:bg-slate-800 border-slate-200 dark:border-white/5 text-slate-400 hover:border-primary/40 hover:text-primary"}`}>
-                        {dayNamesShort[d]}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="mb-10">
-                <label className="block text-[10px] font-black uppercase tracking-widest text-slate-400 mb-3 px-1">{t('chooseDate')}</label>
-                <div className="relative inline-block w-full sm:w-auto">
-                  <Calendar className={`absolute ${isRtl ? 'right-4' : 'left-4'} top-1/2 -translate-y-1/2 w-4 h-4 text-primary`} />
-                  <input type="date" value={selectedDate} onChange={e => setSelectedDate(e.target.value)} 
-                    min={new Date().toISOString().split("T")[0]}
-                    className={`w-full sm:w-auto ${isRtl ? 'pr-12 pl-6' : 'pl-12 pr-6'} py-3.5 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-white/5 focus:border-primary focus:ring-4 focus:ring-primary/5 outline-none font-bold text-slate-700 dark:text-white shadow-sm transition-all`} />
-                </div>
-              </div>
-
-              {loading ? (
-                <div className="py-20 text-center flex flex-col items-center">
-                  <Loader2 className="w-10 h-10 animate-spin text-primary mb-4" />
-                  <p className="text-slate-400 font-bold text-xs uppercase tracking-widest">{t('checkingAvailability') || (isAr ? "جاري التحقق من التوافر..." : "Checking availability...")}</p>
-                </div>
-              ) : slots.length === 0 ? (
-                <div className="py-16 text-center text-slate-400 bg-slate-50/50 rounded-3xl border border-dashed border-slate-200">
-                  <Calendar className="w-10 h-10 mx-auto mb-4 opacity-20" />
-                  <p className="font-bold text-sm">{t('noSlotsAvailable') || (isAr ? "لا توجد مواعيد متاحة لهذا التاريخ." : "No slots available for this date.")}</p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-                  {slots.map((s, i) => {
-                    const time = new Date(s.start).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
-                    const isSelected = selectedSlot === s;
-                    return (
-                      <button key={i} disabled={!s.isAvailable}
-                        onClick={() => setSelectedSlot(s)}
-                        className={`p-4 rounded-2xl font-black transition-all text-xs flex flex-col items-center justify-center gap-2 border
-                          ${!s.isAvailable ? "opacity-20 bg-slate-50 dark:bg-slate-800 cursor-not-allowed grayscale" : 
-                            isSelected ? "bg-primary text-white border-primary shadow-xl shadow-primary/25 scale-105 z-10" : 
-                            "bg-white dark:bg-slate-800/50 border-slate-200 dark:border-white/5 text-slate-600 dark:text-slate-300 hover:border-primary hover:text-primary hover:shadow-lg hover:shadow-slate-200/50"}`}>
-                        <Clock className={`w-4 h-4 ${isSelected ? "text-white" : "text-primary"} opacity-50`} /> 
-                        {time}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              <div className="mt-12 flex justify-end">
-                <button disabled={!selectedSlot} onClick={() => setStep(4)}
-                  className="px-10 py-4 bg-primary text-white font-bold rounded-2xl shadow-xl shadow-primary/20 hover:shadow-primary/40 hover:-translate-y-0.5 disabled:opacity-30 disabled:translate-y-0 disabled:shadow-none transition-all flex items-center gap-2 uppercase text-[10px] tracking-widest">
-                  {t('continue')} <ChevronRight className={`w-4 h-4 ${isRtl ? 'rotate-180' : ''}`} />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {step === 4 && (
-            <div className="animate-fade-in">
-              <div className="flex items-center justify-between mb-10">
-                <h2 className="text-3xl font-headline font-black text-slate-900 dark:text-white mb-2">{t('yourDetails')}</h2>
-                <button onClick={() => setStep(3)} className="px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-600 dark:text-slate-400 rounded-xl text-xs font-bold transition-all">{t('back')}</button>
-              </div>
-
-              <div className="bg-primary/5 dark:bg-primary/10 border border-primary/20 rounded-[2rem] p-5 sm:p-8 mb-10 flex items-center gap-6 glass">
-                <div className="w-16 h-16 bg-white dark:bg-slate-800 rounded-2xl flex items-center justify-center text-primary shadow-xl shadow-primary/10 border border-primary/5">
-                  <Calendar className="w-8 h-8"/>
-                </div>
-                <div>
-                  <p className="text-[10px] font-black uppercase tracking-[0.2em] text-primary mb-2 opacity-60">{t('appointmentSummary') || (isAr ? "ملخص الموعد" : "Appointment Summary")}</p>
-                  <p className="text-xl font-headline font-black text-slate-900 dark:text-white">
-                    Dr. {selectedDoctor?.name}
-                  </p>
-                  <p className="text-sm font-bold text-slate-500 dark:text-slate-400">
-                    {selectedSlot && new Date(selectedSlot.start).toLocaleString(lang, { dateStyle: 'long', timeStyle: 'short' })}
-                  </p>
-                </div>
-              </div>
-
-              <form onSubmit={handleBook} className="space-y-6">
-                <div className="grid sm:grid-cols-2 gap-6">
-                  <div className="space-y-2">
-                    <label className="block text-[10px] font-black uppercase tracking-widest text-slate-400 px-1">{t('fullName')} *</label>
-                    <div className="relative">
-                      <User className={`absolute ${isRtl ? 'right-4' : 'left-4'} top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400`} />
-                      <input required type="text" value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})}
-                        className={`w-full ${isRtl ? 'pr-12 pl-4' : 'pl-12 pr-4'} py-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-white/10 focus:border-primary focus:ring-4 focus:ring-primary/5 outline-none font-medium text-slate-700 dark:text-white transition-all`}
-                        placeholder={isAr ? "أدخل اسمك الكامل" : "Enter your full name"} />
-                    </div>
-                  </div>
-                  <div className="space-y-2">
-                    <label className="block text-[10px] font-black uppercase tracking-widest text-slate-400 px-1">{t('phoneNumber')} *</label>
-                    <div className="relative">
-                      <Phone className={`absolute ${isRtl ? 'right-4' : 'left-4'} top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400`} />
-                      <input required type="tel" value={formData.phone} onChange={e => setFormData({...formData, phone: e.target.value})}
-                        className={`w-full ${isRtl ? 'pr-12 pl-4' : 'pl-12 pr-4'} py-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-white/10 focus:border-primary focus:ring-4 focus:ring-primary/5 outline-none font-medium text-slate-700 dark:text-white transition-all`}
-                        placeholder={isAr ? "رقم الجوال" : "Phone number"} />
-                    </div>
-                  </div>
-                </div>
-                
-                <div className="space-y-2">
-                  <label className="block text-[10px] font-black uppercase tracking-widest text-slate-400 px-1">{t('emailAddress')}</label>
-                  <div className="relative">
-                    <Mail className={`absolute ${isRtl ? 'right-4' : 'left-4'} top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400`} />
-                    <input type="email" value={formData.email} onChange={e => setFormData({...formData, email: e.target.value})}
-                      className={`w-full ${isRtl ? 'pr-12 pl-4' : 'pl-12 pr-4'} py-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-white/10 focus:border-primary focus:ring-4 focus:ring-primary/5 outline-none font-medium text-slate-700 dark:text-white transition-all`}
-                      placeholder="example@email.com" />
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <label className="block text-[10px] font-black uppercase tracking-widest text-slate-400 px-1">{t('notes')}</label>
-                  <textarea value={formData.notes} onChange={e => setFormData({...formData, notes: e.target.value})} rows={4}
-                    className="w-full p-6 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-white/10 focus:border-primary focus:ring-4 focus:ring-primary/5 outline-none resize-none font-medium text-slate-700 dark:text-white transition-all"
-                    placeholder={isAr ? "أي ملاحظات إضافية للطبيب..." : "Any additional notes for the doctor..."} />
-                </div>
-
-                <div className="pt-6 flex justify-end">
-                  <button type="submit" disabled={loading}
-                    className="px-12 py-4 bg-primary text-white font-black rounded-2xl shadow-xl shadow-primary/20 hover:shadow-primary/40 hover:-translate-y-0.5 disabled:opacity-50 disabled:translate-y-0 transition-all flex items-center gap-3 uppercase text-xs tracking-widest">
-                    {loading ? (isAr ? "جاري الحجز..." : "Booking...") : t('confirmBooking')}
+                  <button onClick={() => setStep(1)} className="rounded-xl bg-slate-100 px-4 py-2 text-xs font-black text-slate-600">
+                    {isAr ? "تغيير العيادة" : "Change Clinic"}
                   </button>
                 </div>
-              </form>
-            </div>
-          )}
 
-          {step === 5 && bookingResult && (
-            <div className="animate-fade-in text-center py-8 sm:py-12">
-              <div className="w-20 h-20 sm:w-24 sm:h-24 bg-emerald-50 text-emerald-500 rounded-3xl flex items-center justify-center mx-auto mb-6 shadow-xl shadow-emerald-500/10 border border-emerald-100 animate-bounce">
-                <CheckCircle2 className="w-10 h-10 sm:w-12 sm:h-12" />
+                {loading ? (
+                  <div className="flex h-56 flex-col items-center justify-center rounded-[1.75rem] border border-dashed border-slate-200 bg-slate-50">
+                    <Loader2 className="mb-4 h-10 w-10 animate-spin text-primary" />
+                    <p className="text-sm font-bold text-slate-500">{isAr ? "جارٍ تحميل الأطباء..." : "Loading doctors..."}</p>
+                  </div>
+                ) : (
+                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    {doctors.map((doctor) => (
+                      <button
+                        key={doctor.id}
+                        onClick={() => {
+                          setSelectedDoctor(doctor);
+                          setSelectedSlot(null);
+                          setStep(3);
+                        }}
+                        className="rounded-[1.75rem] border border-slate-200 bg-white p-6 text-start shadow-sm transition-all hover:-translate-y-1 hover:border-primary/35 hover:shadow-xl"
+                      >
+                        <div className="mb-5 flex h-20 w-20 items-center justify-center overflow-hidden rounded-3xl bg-slate-100">
+                          {doctor.photo ? (
+                            <img src={getFileUrl(doctor.photo)} alt={doctor.name} className="h-full w-full object-cover" />
+                          ) : (
+                            <span className="text-2xl font-black text-primary">{doctor.name?.charAt(0)}</span>
+                          )}
+                        </div>
+                        <h3 className="text-lg font-black text-slate-900">Dr. {doctor.name}</h3>
+                        <p className="mt-2 text-xs font-bold uppercase tracking-[0.16em] text-slate-400">{doctor.specialty}</p>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
-              <h2 className="text-2xl sm:text-4xl font-headline font-black text-slate-900 dark:text-white mb-3">
-                {t('bookingConfirmed') || (isAr ? "تم تأكيد الحجز!" : "Booking Confirmed!")}
-              </h2>
-              <p className="text-slate-500 font-medium mb-8 max-w-md mx-auto leading-relaxed text-sm sm:text-base px-2">
-                {isAr ? "تم تأكيد موعدك مع" : "Your appointment with"} <span className="font-bold text-slate-900 dark:text-white">Dr. {bookingResult.doctorName}</span> {isAr ? "بنجاح. نتطلع لرؤيتك قريباً." : "has been confirmed successfully."}
-              </p>
+            )}
 
-              <div className="bg-surface border border-outline rounded-[2rem] p-6 sm:p-10 mb-8 w-full relative overflow-hidden shadow-xl">
-                <div className="absolute top-0 right-0 w-32 h-32 bg-primary/5 rounded-bl-[100px] -z-10" />
-                <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400 mb-4 text-center">
-                  {t('yourReference') || (isAr ? "رقم المرجع الخاص بك" : "Your Booking Reference")}
-                </p>
-                <div className="text-lg sm:text-3xl font-black font-mono tracking-widest text-primary mb-6 bg-surface-alt px-4 sm:px-8 py-4 rounded-2xl border border-outline text-center shadow-inner break-all">
-                  {bookingResult.bookingReference}
+            {step === 3 && (
+              <div className="space-y-6">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <h2 className="text-2xl font-black text-slate-900">{t("selectTime")}</h2>
+                    <p className="mt-2 text-sm font-medium text-slate-500">Dr. {selectedDoctor?.name}</p>
+                  </div>
+                  <button onClick={() => setStep(2)} className="rounded-xl bg-slate-100 px-4 py-2 text-xs font-black text-slate-600">
+                    {isAr ? "تغيير الطبيب" : "Change Doctor"}
+                  </button>
                 </div>
-                <p className="text-xs text-slate-400 font-bold text-center italic">
-                  {t('saveReferenceHint') || (isAr ? "احفظ هذا المرجع لتعديل أو إلغاء حجزك لاحقاً." : "Save this reference to manage your booking later.")}
-                </p>
+
+                <div className="rounded-[1.75rem] border border-slate-200 bg-[linear-gradient(180deg,#f8fbff_0%,#ffffff_100%)] p-4 shadow-sm">
+                  <div className="mb-4 flex items-center justify-between gap-3">
+                    <label className="block text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">
+                      {t("chooseDate")}
+                    </label>
+                    <span className="rounded-full bg-primary/10 px-3 py-1 text-[10px] font-black uppercase tracking-[0.14em] text-primary">
+                      {isAr ? "اختر اليوم" : "Pick a day"}
+                    </span>
+                  </div>
+
+                  <div className="mb-4 flex gap-3 overflow-x-auto pb-1">
+                    {dateOptions.map((option) => {
+                      const isSelectedDate = selectedDate === option.value;
+
+                      return (
+                        <button
+                          key={option.value}
+                          type="button"
+                          onClick={() => handleDateChange(option.value)}
+                          className={`min-w-[96px] rounded-2xl border px-4 py-3 text-center transition-all ${
+                            isSelectedDate
+                              ? "border-primary bg-primary text-white shadow-lg shadow-primary/25"
+                              : "border-slate-200 bg-white text-slate-700 hover:border-primary/40 hover:text-primary"
+                          }`}
+                        >
+                          <div className="text-[11px] font-black uppercase tracking-[0.14em]">
+                            {option.isToday ? (isAr ? "اليوم" : "Today") : option.dayLabel}
+                          </div>
+                          <div className={`mt-1 text-sm font-black ${isSelectedDate ? "text-white" : "text-slate-900"}`}>
+                            {option.dateLabel}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <input
+                    type="date"
+                    value={selectedDate}
+                    onChange={(e) => handleDateChange(e.target.value)}
+                    min={new Date().toISOString().split("T")[0]}
+                    className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 font-bold text-slate-700 outline-none focus:border-primary"
+                  />
+                </div>
+
+                {loading ? (
+                  <div className="flex h-56 flex-col items-center justify-center rounded-[1.75rem] border border-dashed border-slate-200 bg-slate-50">
+                    <Loader2 className="mb-4 h-10 w-10 animate-spin text-primary" />
+                    <p className="text-sm font-bold text-slate-500">{isAr ? "جارٍ تحميل المواعيد..." : "Loading slots..."}</p>
+                  </div>
+                ) : slots.length === 0 ? (
+                  <div className="rounded-[1.75rem] border border-dashed border-slate-200 bg-slate-50 px-6 py-12 text-center text-slate-500">
+                    {isAr ? "لا توجد مواعيد متاحة لهذا التاريخ." : "No slots available for this date."}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
+                    {slots.map((slot, index) => {
+                      const isSelected = selectedSlot === slot;
+                      const time = new Date(slot.start).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" });
+
+                      return (
+                        <button
+                          key={index}
+                          disabled={!slot.isAvailable}
+                          onClick={() => setSelectedSlot(slot)}
+                          className={`rounded-2xl border p-4 text-sm font-black transition-all ${
+                            !slot.isAvailable
+                              ? "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-300"
+                              : isSelected
+                                ? "border-primary bg-primary text-white shadow-lg shadow-primary/25"
+                                : "border-slate-200 bg-white text-slate-700 hover:border-primary hover:text-primary"
+                          }`}
+                        >
+                          {time}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="flex justify-end">
+                  <button
+                    disabled={!selectedSlot}
+                    onClick={() => setStep(4)}
+                    className="inline-flex items-center gap-2 rounded-2xl bg-primary px-8 py-4 text-xs font-black uppercase tracking-[0.16em] text-white shadow-lg shadow-primary/25 disabled:opacity-40"
+                  >
+                    {t("continue")}
+                    <ChevronRight className={`h-4 w-4 ${isRtl ? "rotate-180" : ""}`} />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {step === 4 && (
+              <div className="space-y-6">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <h2 className="text-2xl font-black text-slate-900">{t("yourDetails")}</h2>
+                    <p className="mt-2 text-sm font-medium text-slate-500">
+                      Dr. {selectedDoctor?.name} - {selectedSlot && new Date(selectedSlot.start).toLocaleString(lang, { dateStyle: "medium", timeStyle: "short" })}
+                    </p>
+                  </div>
+                  <button onClick={() => setStep(3)} className="rounded-xl bg-slate-100 px-4 py-2 text-xs font-black text-slate-600">
+                    {t("back")}
+                  </button>
+                </div>
+
+                <form onSubmit={handleBook} className="space-y-5">
+                  <div className="grid gap-5 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-2 block text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">{t("fullName")} *</label>
+                      <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3">
+                        <User className="h-4 w-4 text-primary" />
+                        <input
+                          required
+                          type="text"
+                          value={formData.name}
+                          onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))}
+                          className="w-full bg-transparent font-bold text-slate-800 outline-none"
+                          placeholder={isAr ? "الاسم الكامل" : "Full name"}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-2 block text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">{t("phoneNumber")} *</label>
+                      <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3">
+                        <Phone className="h-4 w-4 text-primary" />
+                        <input
+                          required
+                          type="tel"
+                          value={formData.phone}
+                          onChange={(e) => setFormData((prev) => ({ ...prev, phone: e.target.value }))}
+                          className="w-full bg-transparent font-bold text-slate-800 outline-none"
+                          placeholder={isAr ? "رقم الهاتف" : "Phone number"}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-2 block text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">{t("emailAddress")}</label>
+                    <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3">
+                      <Mail className="h-4 w-4 text-primary" />
+                      <input
+                        type="email"
+                        value={formData.email}
+                        onChange={(e) => setFormData((prev) => ({ ...prev, email: e.target.value }))}
+                        className="w-full bg-transparent font-bold text-slate-800 outline-none"
+                        placeholder="example@email.com"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-2 block text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">{t("notes")}</label>
+                    <textarea
+                      rows={4}
+                      value={formData.notes}
+                      onChange={(e) => setFormData((prev) => ({ ...prev, notes: e.target.value }))}
+                      className="w-full rounded-2xl border border-slate-200 bg-white p-4 font-medium text-slate-800 outline-none"
+                      placeholder={isAr ? "أي ملاحظات إضافية للطبيب..." : "Any additional notes for the doctor..."}
+                    />
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className="rounded-2xl bg-primary px-10 py-4 text-xs font-black uppercase tracking-[0.16em] text-white shadow-lg shadow-primary/25 disabled:opacity-50"
+                    >
+                      {loading ? (isAr ? "جارٍ الحجز..." : "Booking...") : t("confirmBooking")}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+
+            {step === 5 && bookingResult && (
+              <div className="py-6">
+                <div className="mb-6 flex flex-col items-center text-center">
+                  <div className="mb-5 flex h-20 w-20 items-center justify-center rounded-3xl border border-emerald-100 bg-emerald-50 text-emerald-500 shadow-lg shadow-emerald-500/10">
+                    <CheckCircle2 className="h-10 w-10" />
+                  </div>
+                  <h2 className="text-3xl font-black text-slate-900">{isAr ? "تم تأكيد الحجز" : "Booking Confirmed"}</h2>
+                  <p className="mt-3 max-w-xl text-sm font-medium leading-6 text-slate-500">
+                    {isAr ? "تم إنشاء الحجز بنجاح. احتفظ بالمرجع أو اعرض رمز QR في الاستقبال ليظهر الحجز مباشرة." : "Your booking was created successfully. Keep the reference or show the QR code at reception to open the booking instantly."}
+                  </p>
+                </div>
+
+                <div className="grid gap-6 lg:grid-cols-[320px_minmax(0,1.1fr)]">
+                  <div className="order-2 rounded-[2rem] border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900 dark:shadow-black/20 sm:p-8 lg:order-2">
+                    <p className="mb-3 inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-[10px] font-black uppercase tracking-[0.18em] text-slate-500 dark:bg-slate-800 dark:text-slate-300">
+                      <Ticket className="h-3.5 w-3.5 text-primary" />
+                      {isAr ? "مرجع الحجز" : "Booking Reference"}
+                    </p>
+
+                    <div className="mb-6 break-all rounded-2xl border border-primary/15 bg-primary/5 px-4 py-4 text-center font-mono text-xl font-black tracking-[0.14em] text-primary sm:text-3xl">
+                      {bookingResult.bookingReference}
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/70">
+                        <p className="mb-2 text-[10px] font-black uppercase tracking-[0.16em] text-slate-400">{isAr ? "الاسم" : "Patient"}</p>
+                        <p className="text-sm font-black text-slate-900">{formData.name}</p>
+                      </div>
+
+                      <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/70">
+                        <p className="mb-2 text-[10px] font-black uppercase tracking-[0.16em] text-slate-400">{isAr ? "الهاتف" : "Phone"}</p>
+                        <p className="text-sm font-black text-slate-900">{formData.phone}</p>
+                      </div>
+
+                      <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/70">
+                        <p className="mb-2 text-[10px] font-black uppercase tracking-[0.16em] text-slate-400">{isAr ? "الطبيب" : "Doctor"}</p>
+                        <p className="text-sm font-black text-slate-900">Dr. {bookingResult.doctorName}</p>
+                      </div>
+
+                      <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/70">
+                        <p className="mb-2 text-[10px] font-black uppercase tracking-[0.16em] text-slate-400">{isAr ? "الموعد" : "Appointment"}</p>
+                        <p className="text-sm font-black text-slate-900">
+                          {selectedSlot && new Date(selectedSlot.start).toLocaleString(lang, { dateStyle: "medium", timeStyle: "short" })}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="order-1 rounded-[2rem] border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 dark:shadow-black/20 lg:order-1 lg:sticky lg:top-6">
+                    <div className="mb-4 flex items-center justify-center gap-2 text-primary">
+                      <QrCode className="h-5 w-5" />
+                      <p className="text-[11px] font-black uppercase tracking-[0.18em]">{isAr ? "رمز الحجز" : "Booking QR"}</p>
+                    </div>
+
+                    <div className="mx-auto flex max-w-[260px] flex-col items-center rounded-[1.5rem] border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/70">
+                      {qrImageUrl ? (
+                        <img src={qrImageUrl} alt="Booking QR" className="h-full w-full rounded-2xl border border-slate-200 bg-white p-3 shadow-inner dark:border-slate-700 dark:bg-slate-950" />
+                      ) : (
+                        <div className="flex h-[220px] w-[220px] items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white text-slate-400 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-500">
+                          <QrCode className="h-10 w-10" />
+                        </div>
+                      )}
+                    </div>
+
+                  <div className="mt-4 rounded-2xl bg-slate-950 px-4 py-4 text-white">
+                    <p className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.16em] text-blue-200">
+                      <ScanLine className="h-3.5 w-3.5" />
+                      {isAr ? "للاستقبال" : "For Reception"}
+                    </p>
+                    <p className="text-sm font-medium leading-6 text-slate-200">
+                      {isAr ? "عند مسح الرمز سيفتح الحجز مباشرة في صفحة الاستعلام مع المرجع ورقم الهاتف." : "Scanning this code opens the booking lookup page with the reference and phone already filled in."}
+                    </p>
+                  </div>
+
+                  <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-4 text-start dark:border-amber-500/20 dark:bg-amber-500/10">
+                    <p className="text-sm font-black text-amber-800 dark:text-amber-200">
+                      {isAr ? "مهم: احتفظ برمز QR ومرجع الحجز تحسبًا لأي مشكلة أو عند الوصول للعيادة." : "Important: Keep the QR and booking reference in case of any issue or when you arrive at the clinic."}
+                    </p>
+                  </div>
+
+                  {qrImageUrl && (
+                    <a
+                      href={qrImageUrl}
+                      download={qrDownloadName}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-4 inline-flex w-full items-center justify-center rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-black text-slate-700 transition-all hover:-translate-y-0.5 hover:border-primary hover:text-primary dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+                    >
+                      {isAr ? "تنزيل رمز QR" : "Download QR"}
+                    </a>
+                  )}
+                </div>
               </div>
 
-              <div className="flex flex-col sm:flex-row justify-center gap-3 sm:gap-4">
-                <Link to="/" className="px-8 py-4 bg-surface-alt text-on-surface rounded-2xl font-black text-xs uppercase tracking-widest hover:bg-outline transition-all border border-outline text-center">
-                  {t('backToHome')}
-                </Link>
-                <Link to="/manage-booking" className="px-8 py-4 bg-primary text-white rounded-2xl font-black text-xs uppercase tracking-widest shadow-lg shadow-primary/20 hover:shadow-primary/40 hover:-translate-y-0.5 transition-all text-center">
-                  {t('manageBookings') || (isAr ? "إدارة الحجوزات" : "Manage Bookings")}
-                </Link>
+                <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
+                  <Link to="/" className="rounded-2xl border border-slate-200 bg-white px-8 py-4 text-center text-xs font-black uppercase tracking-[0.16em] text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200">
+                    {t("backToHome")}
+                  </Link>
+                  <Link
+                    to={`/appointments/lookup?ref=${encodeURIComponent(bookingResult.bookingReference)}&phone=${encodeURIComponent(formData.phone || "")}&name=${encodeURIComponent(formData.name || "")}`}
+                    className="rounded-2xl bg-primary px-8 py-4 text-center text-xs font-black uppercase tracking-[0.16em] text-white shadow-lg shadow-primary/25"
+                  >
+                    {t("manageBookings") || (isAr ? "إدارة الحجز" : "Manage Booking")}
+                  </Link>
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
     </div>

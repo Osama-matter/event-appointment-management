@@ -32,6 +32,7 @@ public class ApplicationDbContext : DbContext
     public DbSet<Vitals> Vitals => Set<Vitals>();
     public DbSet<Examination> Examinations => Set<Examination>();
     public DbSet<Diagnosis> Diagnoses => Set<Diagnosis>();
+    public DbSet<Drug> Drugs => Set<Drug>();
     public DbSet<Prescription> Prescriptions => Set<Prescription>();
     public DbSet<LabOrder> LabOrders => Set<LabOrder>();
     public DbSet<ImagingOrder> ImagingOrders => Set<ImagingOrder>();

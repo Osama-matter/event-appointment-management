@@ -31,7 +31,7 @@ const ICDAutoComplete = ({ code, description, onChangeCode, onChangeDesc }) => {
     }, [description, isOpen]);
 
     return (
-        <div className="relative flex-1 grid grid-cols-[minmax(80px,120px)_1fr] gap-3">
+        <div className="relative flex-1 min-w-0 grid grid-cols-1 gap-3 sm:grid-cols-[minmax(80px,120px)_1fr]">
             <div className="relative">
                 <label className="block text-[10px] font-black text-on-surface-variant/40 uppercase tracking-widest mb-1.5 pl-1">
                     ICD-10 Code
@@ -61,7 +61,7 @@ const ICDAutoComplete = ({ code, description, onChangeCode, onChangeDesc }) => {
                     className="w-full p-3 border border-outline rounded-xl bg-surface text-sm font-bold text-on-surface outline-none focus:border-primary transition-colors hover:border-primary/30"
                 />
                 {isOpen && results.length > 0 && (
-                    <div className="absolute top-[calc(100%+8px)] left-0 right-0 bg-surface border border-outline rounded-2xl shadow-2xl z-50 max-h-64 overflow-y-auto custom-scrollbar ring-8 ring-black/5 animate-in fade-in slide-in-from-top-2 duration-200">
+                    <div className="absolute top-[calc(100%+8px)] left-0 right-0 bg-surface border border-outline rounded-2xl shadow-2xl z-[9999] max-h-64 overflow-y-auto custom-scrollbar ring-8 ring-black/5 animate-in fade-in slide-in-from-top-2 duration-200">
                         {results.map((r, i) => (
                             <div
                                 key={i}

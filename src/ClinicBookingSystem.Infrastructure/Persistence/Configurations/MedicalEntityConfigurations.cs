@@ -87,7 +87,17 @@ public class DiagnosisConfiguration : IEntityTypeConfiguration<Diagnosis>
                .OnDelete(DeleteBehavior.Cascade);
 
         builder.Property(d => d.ICD10Code).HasMaxLength(20);
-        builder.Property(d => d.Description).IsRequired().HasMaxLength(1000);
+        builder.Property(d => d.Description).HasMaxLength(1000);
+    }
+}
+
+public class DrugConfiguration : IEntityTypeConfiguration<Drug>
+{
+    public void Configure(EntityTypeBuilder<Drug> builder)
+    {
+        builder.HasKey(d => d.Id);
+        builder.Property(d => d.Name).IsRequired();
+        builder.Property(d => d.Form).IsRequired();
     }
 }
 
@@ -102,8 +112,8 @@ public class PrescriptionConfiguration : IEntityTypeConfiguration<Prescription>
                .HasForeignKey(p => p.VisitId)
                .OnDelete(DeleteBehavior.Cascade);
 
-        builder.Property(p => p.MedicationName).IsRequired().HasMaxLength(200);
-        builder.Property(p => p.Dosage).IsRequired().HasMaxLength(100);
+        builder.Property(p => p.MedicationName).HasMaxLength(200);
+        builder.Property(p => p.Dosage).HasMaxLength(100);
         builder.Property(p => p.Instructions).HasMaxLength(500);
         builder.Property(p => p.Duration).HasMaxLength(100);
     }
@@ -120,7 +130,7 @@ public class LabOrderConfiguration : IEntityTypeConfiguration<LabOrder>
                .HasForeignKey(l => l.VisitId)
                .OnDelete(DeleteBehavior.Cascade);
 
-        builder.Property(l => l.TestName).IsRequired().HasMaxLength(200);
+        builder.Property(l => l.TestName).HasMaxLength(200);
     }
 }
 
@@ -135,8 +145,8 @@ public class ImagingOrderConfiguration : IEntityTypeConfiguration<ImagingOrder>
                .HasForeignKey(i => i.VisitId)
                .OnDelete(DeleteBehavior.Cascade);
 
-        builder.Property(i => i.ImagingType).IsRequired().HasMaxLength(100);
-        builder.Property(i => i.BodyPart).IsRequired().HasMaxLength(100);
+        builder.Property(i => i.ImagingType).HasMaxLength(100);
+        builder.Property(i => i.BodyPart).HasMaxLength(100);
     }
 }
 

@@ -1,18 +1,19 @@
 import React from "react";
 import { Plus, Trash2, CheckCircle2, Pill } from "lucide-react";
 import ICDAutoComplete from "./ICDAutoComplete";
+import MedicationAutoComplete from "./MedicationAutoComplete";
 
 const DiagnosisRxSection = ({
     visitData,
     addDiagnosisRow, updateDiagnosis, removeDiagnosis,
     addPrescriptionRow, updatePrescription, removePrescription,
 }) => (
-    <div className="grid grid-cols-1 xl:grid-cols-2 gap-8 items-start">
+    <div className="grid grid-cols-1 xl:grid-cols-2 gap-8 items-start relative">
         {/* Assessment/Diagnosis */}
-        <div className="bg-surface border border-outline p-8 rounded-[2.5rem] shadow-sm relative group">
+        <div className="relative z-30 rounded-[2.5rem] border border-outline bg-surface p-4 shadow-sm group sm:p-8">
             <div className="absolute top-0 left-0 w-32 h-32 bg-red-500/5 blur-3xl rounded-full -ml-16 -mt-16 group-hover:bg-red-500/10 transition-colors pointer-events-none" />
 
-            <div className="flex justify-between items-center border-b border-outline/50 pb-5 mb-8 relative z-10">
+            <div className="relative z-10 mb-6 flex items-center justify-between border-b border-outline/50 pb-4 sm:mb-8 sm:pb-5">
                 <div>
                     <h2 className="text-xl font-black flex items-center gap-3 text-red-500">
                         <CheckCircle2 className="w-6 h-6 animate-pulse" /> Assessment
@@ -32,7 +33,7 @@ const DiagnosisRxSection = ({
                 {visitData.diagnoses.map((diag, index) => (
                     <div
                         key={index}
-                        className="flex gap-4 items-end bg-surface-alt/40 p-5 border border-outline/60 rounded-[2rem] shadow-sm hover:border-red-200 transition-all duration-300 group/row"
+                        className="group/row flex flex-col items-stretch gap-4 rounded-[2rem] border border-outline/60 bg-surface-alt/40 p-4 shadow-sm transition-all duration-300 hover:border-red-200 sm:flex-row sm:items-end sm:p-5"
                     >
                         <ICDAutoComplete
                             code={diag.icd10Code}
@@ -43,7 +44,7 @@ const DiagnosisRxSection = ({
                         <button
                             type="button"
                             onClick={() => removeDiagnosis(index)}
-                            className="p-3.5 text-red-300 hover:text-white hover:bg-red-500 rounded-2xl transition-all active:scale-90 mb-0.5 opacity-0 group-hover/row:opacity-100"
+                            className="p-3.5 text-red-300 hover:text-white hover:bg-red-500 rounded-2xl transition-all active:scale-90 sm:mb-0.5 opacity-100 sm:opacity-0 group-hover/row:opacity-100 flex items-center justify-center border border-outline/30 sm:border-0"
                         >
                             <Trash2 className="w-5 h-5" />
                         </button>
@@ -59,10 +60,10 @@ const DiagnosisRxSection = ({
         </div>
 
         {/* Prescriptions */}
-        <div className="bg-surface border border-outline p-8 rounded-[2.5rem] shadow-sm relative overflow-hidden group">
+        <div className="relative z-20 overflow-visible rounded-[2.5rem] border border-outline bg-surface p-4 shadow-sm group sm:p-8">
             <div className="absolute top-0 right-0 w-32 h-32 bg-primary/5 blur-3xl rounded-full -mr-16 -mt-16 group-hover:bg-primary/10 transition-colors" />
 
-            <div className="flex justify-between items-center border-b border-outline/50 pb-5 mb-8 relative z-10">
+            <div className="relative z-10 mb-6 flex items-center justify-between border-b border-outline/50 pb-4 sm:mb-8 sm:pb-5">
                 <div>
                     <h2 className="text-xl font-black flex items-center gap-3 text-on-surface">
                         <Pill className="w-6 h-6 text-primary" /> Rx & Plan
@@ -82,7 +83,7 @@ const DiagnosisRxSection = ({
                 {visitData.prescriptions.map((rx, index) => (
                     <div
                         key={index}
-                        className="flex flex-col gap-5 bg-surface-alt/40 p-6 border border-outline/60 rounded-[2rem] relative group/rx hover:border-primary/30 transition-all duration-300"
+                        className="relative flex flex-col gap-5 rounded-[2rem] border border-outline/60 bg-surface-alt/40 p-4 transition-all duration-300 group/rx hover:border-primary/30 sm:p-6"
                     >
                         <button
                             type="button"
@@ -97,12 +98,10 @@ const DiagnosisRxSection = ({
                                 <label className="block text-[10px] font-black text-on-surface-variant uppercase tracking-widest mb-1.5 pl-1 opacity-60">
                                     Medication Name
                                 </label>
-                                <input
-                                    type="text"
-                                    placeholder="e.g. Amoxicillin"
+                                <MedicationAutoComplete
                                     value={rx.medicationName}
-                                    onChange={(e) => updatePrescription(index, "medicationName", e.target.value)}
-                                    className="w-full p-3.5 border border-outline rounded-xl bg-surface text-on-surface text-sm font-bold outline-none focus:border-primary hover:border-primary/30 focus:ring-4 focus:ring-primary/5 transition-all shadow-inner"
+                                    onChange={(val) => updatePrescription(index, "medicationName", val)}
+                                    placeholder="e.g. Amoxicillin"
                                 />
                             </div>
                             <div>

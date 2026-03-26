@@ -74,6 +74,13 @@ public class AppointmentsController : BaseController
     public async Task<IActionResult> PublicLookup([FromBody] LookupAppointmentByReferenceQuery query, CancellationToken ct)
         => Ok(await Mediator.Send(query, ct));
 
+    /// <summary>Search public appointments by patient name or phone</summary>
+    [AllowAnonymous]
+    [HttpGet("public/search")]
+    [ProducesResponseType(typeof(IEnumerable<PublicAppointmentSearchDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> PublicSearch([FromQuery] string? name, [FromQuery] string? phone, CancellationToken ct)
+        => Ok(await Mediator.Send(new SearchPublicAppointmentsQuery(name, phone), ct));
+
     /// <summary>Reschedule appointment by booking reference and phone</summary>
     [AllowAnonymous]
     [HttpPut("public/reschedule")]

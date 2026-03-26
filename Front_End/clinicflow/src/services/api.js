@@ -188,6 +188,8 @@ export const appointmentService = {
 
   publicLookup: (data) =>
     api.post("/Appointments/public/lookup", data),
+  publicSearch: (params) =>
+    api.get("/Appointments/public/search", { params }),
   publicReschedule: (data) =>
     api.put("/Appointments/public/reschedule", data),
   publicCancel: (data) =>
@@ -316,8 +318,12 @@ export const visitService = {
       headers: { "Content-Type": "multipart/form-data" }
     });
   },
-  updateComprehensive: (id, data) => api.put(`/Visits/${id}/comprehensive`, data),
+  updateComprehensive: (id, data) => api.put(`/Visits/${id}`, data),
   delete: (id) => api.delete(`/Visits/${id}`)
+};
+
+export const drugService = {
+  search: (query, take = 15) => api.get("/Drugs/search", { params: { query, take } }),
 };
 
 export default api;

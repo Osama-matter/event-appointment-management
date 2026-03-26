@@ -33,6 +33,18 @@ public record PublicAppointmentDto(
     bool IsPaid = false
 );
 
+public record PublicAppointmentSearchDto(
+    Guid Id,
+    string BookingReference,
+    string DoctorName,
+    DateTime SlotDateTime,
+    AppointmentStatus Status,
+    DateTime CreatedAt,
+    string PatientName,
+    string PatientPhone,
+    bool IsPaid = false
+);
+
 // ── Commands ──────────────────────────────────────────
 public record BookAppointmentCommand(
     Guid DoctorId,
@@ -68,6 +80,7 @@ public record CancelAppointmentCommand(Guid AppointmentId) : IRequest<Unit>;
 public record GetMyAppointmentsQuery(AppointmentStatus? Status) : IRequest<IEnumerable<AppointmentDto>>;
 
 public record LookupAppointmentByReferenceQuery(string? BookingReference, string? Phone) : IRequest<PublicAppointmentDto>;
+public record SearchPublicAppointmentsQuery(string? Name, string? Phone) : IRequest<IEnumerable<PublicAppointmentSearchDto>>;
 
 // ── Handlers ──────────────────────────────────────────
 
@@ -489,6 +502,50 @@ public class LookupAppointmentByReferenceQueryHandler : IRequestHandler<LookupAp
             appointment.Status,
             appointment.CreatedAt,
             appointment.IsPaid);
+    }
+}
+
+public class SearchPublicAppointmentsQueryHandler : IRequestHandler<SearchPublicAppointmentsQuery, IEnumerable<PublicAppointmentSearchDto>>
+{
+    private readonly IUnitOfWork _uow;
+
+    public SearchPublicAppointmentsQueryHandler(IUnitOfWork uow) => _uow = uow;
+
+    public async Task<IEnumerable<PublicAppointmentSearchDto>> Handle(SearchPublicAppointmentsQuery request, CancellationToken cancellationToken)
+    {
+        var hasName = !string.IsNullOrWhiteSpace(request.Name);
+        var hasPhone = !string.IsNullOrWhiteSpace(request.Phone);
+
+        if (!hasName && !hasPhone)
+            throw new DomainException("Please provide a patient name or phone number.");
+
+        var normalizedName = request.Name?.Trim().ToLowerInvariant();
+        var normalizedPhone = request.Phone?.Trim();
+
+        var appointments = await _uow.Appointments.GetAllAsync(
+            a =>
+                (!hasPhone || a.PatientPhone == normalizedPhone || a.User!.PhoneNumber == normalizedPhone) &&
+                (!hasName ||
+                    (a.PatientName != null && a.PatientName.ToLower().Contains(normalizedName!)) ||
+                    (a.User != null && a.User.Name.ToLower().Contains(normalizedName!))),
+            cancellationToken,
+            a => a.Doctor,
+            a => a.User);
+
+        return appointments
+            .OrderByDescending(a => a.CreatedAt)
+            .Take(20)
+            .Select(a => new PublicAppointmentSearchDto(
+                a.Id,
+                a.BookingReference,
+                a.Doctor.Name,
+                a.SlotDateTime,
+                a.Status,
+                a.CreatedAt,
+                a.PatientName ?? a.User?.Name ?? "Patient",
+                a.PatientPhone ?? a.User?.PhoneNumber ?? "",
+                a.IsPaid
+            ));
     }
 }
 

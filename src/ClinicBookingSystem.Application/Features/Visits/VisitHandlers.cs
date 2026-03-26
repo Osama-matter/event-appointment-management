@@ -167,9 +167,19 @@ public class VisitHandlers :
 
         // Map Vitals
         if (request.Vitals == null && visit.Vitals != null) {
-            await _uow.Vitals.DeleteAsync(visit.Vitals, cancellationToken);
+            visit.Vitals.BloodPressure = null;
+            visit.Vitals.HeartRate = null;
+            visit.Vitals.Temperature = null;
+            visit.Vitals.Weight = null;
+            visit.Vitals.Height = null;
+            visit.Vitals.PO2 = null;
+            visit.Vitals.RBS = null;
+            visit.Vitals.BMI = null;
         } else if (request.Vitals != null) {
-            if (visit.Vitals == null) visit.Vitals = new Vitals { VisitId = visit.Id };
+            if (visit.Vitals == null) {
+                visit.Vitals = new Vitals { VisitId = visit.Id };
+                await _uow.Vitals.AddAsync(visit.Vitals, cancellationToken);
+            }
             visit.Vitals.BloodPressure = request.Vitals.BloodPressure;
             visit.Vitals.HeartRate = request.Vitals.HeartRate;
             visit.Vitals.Temperature = request.Vitals.Temperature;
@@ -182,9 +192,38 @@ public class VisitHandlers :
 
         // Map Examination
         if (request.Examination == null && visit.Examination != null) {
-            await _uow.Examinations.DeleteAsync(visit.Examination, cancellationToken);
+            visit.Examination.GeneralExamination = null;
+            visit.Examination.LocalExamination = null;
+            visit.Examination.PhysicalNotes = null;
+            visit.Examination.Resp_Inspection = null;
+            visit.Examination.Resp_Palpation = null;
+            visit.Examination.Resp_Percussion = null;
+            visit.Examination.Resp_Auscultation = null;
+            visit.Examination.Cvs_Pulse = null;
+            visit.Examination.Cvs_HeartSounds = null;
+            visit.Examination.Cvs_Murmurs = null;
+            visit.Examination.Cvs_Edema = null;
+            visit.Examination.Cns_Consciousness = null;
+            visit.Examination.Cns_MotorPower = null;
+            visit.Examination.Cns_Sensation = null;
+            visit.Examination.Cns_Reflexes = null;
+            visit.Examination.Git_Inspection = null;
+            visit.Examination.Git_Palpation = null;
+            visit.Examination.Git_Percussion = null;
+            visit.Examination.Git_Auscultation = null;
+            visit.Examination.Msk_Swelling = null;
+            visit.Examination.Msk_Tenderness = null;
+            visit.Examination.Msk_Rom = null;
+            visit.Examination.Msk_Deformity = null;
+            visit.Examination.Skin_Rash = null;
+            visit.Examination.Skin_Ulcers = null;
+            visit.Examination.Skin_Pigmentation = null;
+            visit.Examination.Skin_Infection = null;
         } else if (request.Examination != null) {
-            if (visit.Examination == null) visit.Examination = new Examination { VisitId = visit.Id };
+            if (visit.Examination == null) {
+                visit.Examination = new Examination { VisitId = visit.Id };
+                await _uow.Examinations.AddAsync(visit.Examination, cancellationToken);
+            }
             visit.Examination.GeneralExamination = request.Examination.GeneralExamination;
             visit.Examination.LocalExamination = request.Examination.LocalExamination;
             visit.Examination.PhysicalNotes = request.Examination.PhysicalNotes;
@@ -227,7 +266,7 @@ public class VisitHandlers :
         }
 
         // Map Diagnoses (Replace all)
-        if (visit.Diagnoses.Any()) {
+        if (visit.Diagnoses != null && visit.Diagnoses.Any()) {
             foreach (var d in visit.Diagnoses.ToList()) await _uow.Diagnoses.DeleteAsync(d, cancellationToken);
         }
         if (request.Diagnoses != null) {
@@ -237,7 +276,7 @@ public class VisitHandlers :
         }
 
         // Map Prescriptions (Replace all)
-        if (visit.Prescriptions.Any()) {
+        if (visit.Prescriptions != null && visit.Prescriptions.Any()) {
             foreach (var p in visit.Prescriptions.ToList()) await _uow.Prescriptions.DeleteAsync(p, cancellationToken);
         }
         if (request.Prescriptions != null) {
@@ -247,7 +286,7 @@ public class VisitHandlers :
         }
 
         // Map LabOrders
-        if (visit.LabOrders.Any()) {
+        if (visit.LabOrders != null && visit.LabOrders.Any()) {
             foreach (var l in visit.LabOrders.ToList()) await _uow.LabOrders.DeleteAsync(l, cancellationToken);
         }
         if (request.LabOrders != null) {
@@ -257,7 +296,7 @@ public class VisitHandlers :
         }
 
         // Map ImagingOrders
-        if (visit.ImagingOrders.Any()) {
+        if (visit.ImagingOrders != null && visit.ImagingOrders.Any()) {
             foreach (var i in visit.ImagingOrders.ToList()) await _uow.ImagingOrders.DeleteAsync(i, cancellationToken);
         }
         if (request.ImagingOrders != null) {
@@ -267,7 +306,7 @@ public class VisitHandlers :
         }
 
         // Map Results
-        if (visit.Results.Any()) {
+        if (visit.Results != null && visit.Results.Any()) {
             foreach (var r in visit.Results.ToList()) await _uow.Results.DeleteAsync(r, cancellationToken);
         }
         if (request.Results != null) {
@@ -276,7 +315,6 @@ public class VisitHandlers :
             }
         }
 
-        await _uow.Visits.UpdateAsync(visit, cancellationToken);
         await _uow.SaveChangesAsync(cancellationToken);
         
         return await Handle(new GetVisitByIdQuery(visit.Id), cancellationToken);
@@ -406,14 +444,31 @@ public class VisitHandlers :
             visit.Diagnoses.Select(d => new DiagnosisDto(d.Id, d.ICD10Code, d.Description)).ToList(),
             visit.Prescriptions.Select(p => new PrescriptionDto(p.Id, p.MedicationName, p.Dosage, p.Instructions, p.Duration)).ToList(),
             visit.LabOrders.Select(l => new LabOrderDto(l.Id, l.TestName, l.OrderDate)).ToList(),
-            visit.ImagingOrders.Select(i => new ImagingOrderDto { Id = i.Id, ImagingType = i.ImagingType, BodyPart = i.BodyPart, ImageData = i.ImageData, ImageUrl = i.ImageUrl, OrderDate = i.OrderDate }).ToList(),
-            visit.Results.Select(r => new ResultDto(r.Id, r.LabResult, r.ImagingResult, r.OtherResult, r.ResultDate)).ToList()
+            visit.ImagingOrders.Select(i => new ImagingOrderDto(i.Id, i.ImagingType, i.BodyPart, i.ImageData, i.ImageUrl, i.OrderDate)).ToList(),
+            visit.Results.Select(r => new ResultDto(r.Id, r.LabResult, r.ImagingResult, r.OtherResult, r.ImageData, r.ImageUrl, r.ResultDate)).ToList()
         );
     }
 
     public async Task<IEnumerable<VisitSummaryDto>> Handle(GetVisitsByPatientQuery request, CancellationToken cancellationToken)
     {
-        var visits = await _uow.Visits.GetAllAsync(v => v.PatientId == request.PatientId, cancellationToken);
-        return visits.Select(v => new VisitSummaryDto(v.Id, v.PatientId, v.DoctorId, v.VisitType, v.VisitDate, v.Symptoms, v.Notes));
+        var visits = await _uow.Visits.GetAllAsync(
+            v => v.PatientId == request.PatientId,
+            cancellationToken,
+            v => v.Diagnoses,
+            v => v.Prescriptions,
+            v => v.ImagingOrders);
+
+        return visits.Select(v => new VisitSummaryDto(
+            v.Id,
+            v.PatientId,
+            v.DoctorId,
+            v.VisitType,
+            v.VisitDate,
+            v.Symptoms,
+            v.Notes,
+            v.Diagnoses.Select(d => new DiagnosisDto(d.Id, d.ICD10Code, d.Description)).ToList(),
+            v.Prescriptions.Select(p => new PrescriptionDto(p.Id, p.MedicationName, p.Dosage, p.Instructions, p.Duration)).ToList(),
+            v.ImagingOrders.Select(i => new ImagingOrderDto(i.Id, i.ImagingType, i.BodyPart, i.ImageData, i.ImageUrl, i.OrderDate)).ToList()
+        ));
     }
 }

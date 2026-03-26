@@ -11,7 +11,10 @@ public record VisitSummaryDto(
     VisitType VisitType,
     DateTime VisitDate,
     string? Symptoms,
-    string? Notes
+    string? Notes,
+    IEnumerable<DiagnosisDto>? Diagnoses = null,
+    IEnumerable<PrescriptionDto>? Prescriptions = null,
+    IEnumerable<ImagingOrderDto>? ImagingOrders = null
 );
 
 public record VisitDetailDto(
@@ -97,49 +100,49 @@ public record ExaminationDto {
 public record DiagnosisDto {
     public Guid? Id { get; init; }
     public string? ICD10Code { get; init; }
-    public string Description { get; init; } = string.Empty;
+    public string? Description { get; init; }
 
     public DiagnosisDto() { }
-    public DiagnosisDto(Guid? id, string? code, string desc) {
+    public DiagnosisDto(Guid? id, string? code, string? desc) {
         Id = id; ICD10Code = code; Description = desc;
     }
 }
 
 public record PrescriptionDto {
     public Guid? Id { get; init; }
-    public string MedicationName { get; init; } = string.Empty;
-    public string Dosage { get; init; } = string.Empty;
-    public string Instructions { get; init; } = string.Empty;
-    public string Duration { get; init; } = string.Empty;
+    public string? MedicationName { get; init; }
+    public string? Dosage { get; init; }
+    public string? Instructions { get; init; }
+    public string? Duration { get; init; }
 
     public PrescriptionDto() { }
-    public PrescriptionDto(Guid? id, string name, string dose, string inst, string dur) {
+    public PrescriptionDto(Guid? id, string? name, string? dose, string? inst, string? dur) {
         Id = id; MedicationName = name; Dosage = dose; Instructions = inst; Duration = dur;
     }
 }
 
 public record LabOrderDto {
     public Guid? Id { get; init; }
-    public string TestName { get; init; } = string.Empty;
+    public string? TestName { get; init; }
     public DateTime? OrderDate { get; init; }
 
     public LabOrderDto() { }
-    public LabOrderDto(Guid? id, string name, DateTime? date) {
+    public LabOrderDto(Guid? id, string? name, DateTime? date) {
         Id = id; TestName = name; OrderDate = date;
     }
 }
 
 public record ImagingOrderDto {
     public Guid? Id { get; init; }
-    public string ImagingType { get; init; } = string.Empty;
-    public string BodyPart { get; init; } = string.Empty;
+    public string? ImagingType { get; init; }
+    public string? BodyPart { get; init; }
     public string? ImageData { get; init; }
     public string? ImageUrl { get; init; }
     public DateTime? OrderDate { get; init; }
 
     public ImagingOrderDto() { }
-    public ImagingOrderDto(Guid? id, string type, string part, string? imageData, DateTime? date) {
-        Id = id; ImagingType = type; BodyPart = part; ImageData = imageData; OrderDate = date;
+    public ImagingOrderDto(Guid? id, string? type, string? part, string? imageData, string? imageUrl, DateTime? date) {
+        Id = id; ImagingType = type; BodyPart = part; ImageData = imageData; ImageUrl = imageUrl; OrderDate = date;
     }
 }
 
@@ -153,8 +156,8 @@ public record ResultDto {
     public DateTime? ResultDate { get; init; }
 
     public ResultDto() { }
-    public ResultDto(Guid? id, string? lab, string? img, string? other, DateTime? date) {
-        Id = id; LabResult = lab; ImagingResult = img; OtherResult = other; ResultDate = date;
+    public ResultDto(Guid? id, string? lab, string? img, string? other, string? imageData, string? imageUrl, DateTime? date) {
+        Id = id; LabResult = lab; ImagingResult = img; OtherResult = other; ImageData = imageData; ImageUrl = imageUrl; ResultDate = date;
     }
 }
 

@@ -1,10 +1,12 @@
 import React from "react";
 import { Plus, Trash2, X, Beaker, ImageIcon } from "lucide-react";
+import { getFileUrl } from "../../services/api";
 
 const LabImagingOrdersSection = ({
     visitData,
     addLabOrderRow, updateLabOrder, removeLabOrder,
     addImagingRow, updateImaging, removeImaging,
+    handleFileChange,
 }) => (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 pt-8 border-t border-outline">
         {/* Lab Orders */}
@@ -93,6 +95,27 @@ const LabImagingOrdersSection = ({
                                 onChange={(e) => updateImaging(index, "bodyPart", e.target.value)}
                                 className="w-1/2 p-2 bg-surface text-on-surface rounded-lg text-sm font-bold border border-outline outline-none focus:border-primary"
                             />
+                        </div>
+                        <div className="mt-3">
+                            <label className="flex items-center justify-center gap-2 w-full cursor-pointer rounded-xl border border-dashed border-outline bg-surface px-4 py-3 text-xs font-bold text-on-surface-variant hover:border-primary/40 hover:bg-primary/5 transition-all">
+                                <ImageIcon className="w-4 h-4" />
+                                {img.imageUrl || img.imageData ? "Replace attachment" : "Attach image"}
+                                <input
+                                    type="file"
+                                    accept="image/*"
+                                    className="hidden"
+                                    onChange={(e) => handleFileChange(index, e.target.files?.[0])}
+                                />
+                            </label>
+                            {(img.imageUrl || img.imageData) && (
+                                <div className="mt-3 overflow-hidden rounded-xl border border-outline bg-surface">
+                                    <img
+                                        src={img.imageUrl ? getFileUrl(img.imageUrl) : img.imageData}
+                                        alt="Imaging attachment"
+                                        className="h-32 w-full object-cover"
+                                    />
+                                </div>
+                            )}
                         </div>
                     </div>
                 ))}

@@ -134,11 +134,17 @@ public class Diagnosis : BaseEntity, ITenantEntity
     public Guid VisitId { get; set; }
     
     public string? ICD10Code { get; set; }
-    public string Description { get; set; } = string.Empty;
+    public string? Description { get; set; }
 
     // Navigation
     public Tenant? Tenant { get; set; }
     public Visit Visit { get; set; } = null!;
+}
+
+public class Drug : BaseEntity
+{
+    public string Name { get; set; } = string.Empty;
+    public string Form { get; set; } = string.Empty;
 }
 
 public class Prescription : BaseEntity, ITenantEntity
@@ -146,10 +152,10 @@ public class Prescription : BaseEntity, ITenantEntity
     public Guid? TenantId { get; set; }
     public Guid VisitId { get; set; }
     
-    public string MedicationName { get; set; } = string.Empty;
-    public string Dosage { get; set; } = string.Empty;
-    public string Instructions { get; set; } = string.Empty;
-    public string Duration { get; set; } = string.Empty;
+    public string? MedicationName { get; set; }
+    public string? Dosage { get; set; }
+    public string? Instructions { get; set; }
+    public string? Duration { get; set; }
 
     // Navigation
     public Tenant? Tenant { get; set; }
@@ -161,7 +167,7 @@ public class LabOrder : BaseEntity, ITenantEntity
     public Guid? TenantId { get; set; }
     public Guid VisitId { get; set; }
     
-    public string TestName { get; set; } = string.Empty;
+    public string? TestName { get; set; }
     public DateTime OrderDate { get; set; } = DateTime.UtcNow;
 
     // Navigation
@@ -175,8 +181,8 @@ public class ImagingOrder : BaseEntity, ITenantEntity
     public Guid? TenantId { get; set; }
     public Guid VisitId { get; set; }
     
-    public string ImagingType { get; set; } = string.Empty; // e.g., X-Ray, MRI
-    public string BodyPart { get; set; } = string.Empty;
+    public string? ImagingType { get; set; } // e.g., X-Ray, MRI
+    public string? BodyPart { get; set; }
     public string? ImageData { get; set; } // Base64 fallback (if needed)
     public string? ImageUrl { get; set; } // Server path/URL
     public DateTime OrderDate { get; set; } = DateTime.UtcNow;

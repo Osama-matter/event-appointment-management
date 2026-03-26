@@ -13,7 +13,6 @@ const EncounterDetailsSection = ({ visitData, setVisitData, doctors, viewMode })
                     Assign Doctor
                 </label>
                 <select
-                    required
                     value={visitData.doctorId}
                     onChange={(e) => setVisitData({ ...visitData, doctorId: e.target.value })}
                     className="w-full p-4 border border-outline rounded-2xl bg-surface-alt font-bold outline-none focus:border-primary focus:ring-4 focus:ring-primary/5 transition-all"
@@ -46,7 +45,6 @@ const EncounterDetailsSection = ({ visitData, setVisitData, doctors, viewMode })
                     Date & Time
                 </label>
                 <input
-                    required
                     type="datetime-local"
                     value={visitData.visitDate}
                     onChange={(e) => setVisitData({ ...visitData, visitDate: e.target.value })}
