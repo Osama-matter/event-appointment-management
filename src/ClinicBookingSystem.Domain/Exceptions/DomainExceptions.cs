@@ -3,18 +3,27 @@ namespace ClinicBookingSystem.Domain.Exceptions;
 public class DomainException : Exception
 {
     public DomainException(string message) : base(message) { }
+    public DomainException(string message, Exception? innerException) : base(message, innerException) { }
 }
 
 public class SchedulingConflictException : DomainException
 {
     public SchedulingConflictException(string message)
         : base(message) { }
+    public SchedulingConflictException(string message, Exception? innerException)
+        : base(message, innerException) { }
 }
 
 public class NotFoundException : DomainException
 {
     public NotFoundException(string entityName, object key)
         : base($"{entityName} with id '{key}' was not found.") { }
+}
+
+public class UnauthorizedException : DomainException
+{
+    public UnauthorizedException(string message = "Unauthorized.")
+        : base(message) { }
 }
 
 public class UnauthorizedActionException : DomainException

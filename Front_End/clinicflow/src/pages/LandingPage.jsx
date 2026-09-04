@@ -25,8 +25,7 @@ import {
   Clock,
   Users,
   ArrowRight,
-  Shield,
-  Search
+  Shield
 } from "lucide-react";
 
 const EndoscopeIcon = ({ className, style }) => (
@@ -362,17 +361,6 @@ const LandingPage = () => {
           opacity: 1;
           pointer-events: all;
         }
-        .float-tag {
-          animation: float-wa 4s ease-in-out infinite;
-        }
-        .float-tag-1 {
-          top: 18px;
-          right: 18px;
-        }
-        [dir="rtl"] .float-tag-1 {
-          right: auto;
-          left: 18px;
-        }
       `}</style>
 
       <div
@@ -630,14 +618,14 @@ const LandingPage = () => {
                 }}>
                 {isAr
                   ? "طبيب متخصص في أمراض الباطنة العامة والجهاز الهضمي والمناظير، تخرج من كلية الطب – جامعة الأزهر. د. ماجستير في أمراض الباطنة العامة جامعة القاهرة (القصر العيني)، بالإضافة إلى دبلومة في إدارة المستشفيات."
-                  : "Physician specializing in Internal Medicine, Gastroenterology and Endoscopy. Graduated from Al-Azhar University Faculty of Medicine. Dr. M.D. in Internal Medicine — Cairo University (Kasr Al Ainy), with a Diploma in Hospital Management."}
+                  : "Physician specializing in Internal Medicine, Gastroenterology and Endoscopy. Graduated from Al-Azhar University Faculty of Medicine. S. Master degree.in Internal Medicine — Cairo University (Kasr Al Ainy), with a Diploma in Hospital Management."}
               </p>
 
               {/* Credentials */}
               <div className="hero-creds flex flex-col gap-2.5 mb-10">
                 {[
                   { icon: <GraduationCap className="w-4 h-4" />, text: isAr ? "كلية الطب — جامعة الأزهر" : "Faculty of Medicine — Al-Azhar University" },
-                  { icon: <Building2 className="w-4 h-4" />, text: isAr ? "د. ماجستير أمراض الباطنة — جامعة القاهرة (القصر العيني)" : "Dr. M.D. Internal Medicine — Cairo University (Kasr Al Ainy)" },
+                  { icon: <Building2 className="w-4 h-4" />, text: isAr ? "د. ماجستير أمراض الباطنة — جامعة القاهرة (القصر العيني)" : "S. Master degree.Internal Medicine — Cairo University (Kasr Al Ainy)" },
                   { icon: <Award className="w-4 h-4" />, text: isAr ? "دبلومة إدارة المستشفيات" : "Diploma in Hospital Management" },
                 ].map((item, i) => (
                   <div key={i} className="cred-item flex items-center gap-3 px-4 py-3 rounded-xl border font-ui"
@@ -673,25 +661,6 @@ const LandingPage = () => {
                 >
                   <Calendar className="w-4 h-4" />
                   {isAr ? "احجز موعدك الآن" : "Book Appointment"}
-                </Link>
-
-                <Link
-                  to="/appointments/lookup"
-                  className="flex items-center gap-2.5 px-7 py-4 rounded-xl font-ui transition-all hover:-translate-y-0.5"
-                  style={{
-                    background: 'rgba(255,255,255,0.08)',
-                    color: '#fff',
-                    fontSize: '12px',
-                    fontWeight: 700,
-                    letterSpacing: '0.1em',
-                    textTransform: 'uppercase',
-                    textDecoration: 'none',
-                    border: '1px solid rgba(255,255,255,0.16)',
-                    backdropFilter: 'blur(10px)',
-                  }}
-                >
-                  <Search className="w-4 h-4" />
-                  {t("manageBooking")}
                 </Link>
 
                 <a
@@ -761,7 +730,7 @@ const LandingPage = () => {
           <div className="max-w-7xl mx-auto">
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               {[
-                { icon: <Shield className="w-5 h-5" />, title: isAr ? "طبيب متخصص" : "Certified Physician", sub: isAr ? "د. ماجستير القاهرة" : "Dr. M.D. Cairo University" },
+                { icon: <Shield className="w-5 h-5" />, title: isAr ? "طبيب متخصص" : "Certified Physician", sub: isAr ? "د. ماجستير القاهرة" : " Master degree.Cairo University" },
                 { icon: <Star className="w-5 h-5" />, title: isAr ? "خبرة +٥ سنوات" : "+5 Years Experience", sub: isAr ? "في كبرى المستشفيات" : "At top hospitals" },
                 { icon: <Users className="w-5 h-5" />, title: isAr ? "آلاف المرضى" : "Thousands of Patients", sub: isAr ? "معالجون بنجاح" : "Successfully treated" },
                 { icon: <Clock className="w-5 h-5" />, title: isAr ? "حجز سريع" : "Fast Booking", sub: isAr ? "تأكيد فوري" : "Instant confirmation" },
@@ -858,7 +827,7 @@ const LandingPage = () => {
                   }}>
                   {isAr
                     ? "طبيب متخصص في أمراض الباطنة العامة والجهاز الهضمي والمناظير، تخرج من كلية الطب – جامعة الأزهر. د. ماجستير في أمراض الباطنة العامة جامعة القاهرة (القصر العيني)، بالإضافة إلى دبلومة في إدارة المستشفيات. يعمل في عدد من أبرز المستشفيات والمراكز الطبية بالقاهرة، منها مستشفى السلام الدولي بالمعادي ومستشفى المعلمين بالزمالك، كما يعمل بمعهد الكبد القومي."
-                    : "Physician specializing in Internal Medicine, Gastroenterology and Endoscopy, graduated from the Faculty of Medicine at Al-Azhar University. Dr. M.D. in Internal Medicine — Cairo University (Kasr Al Ainy), along with a Diploma in Hospital Management. He practices at leading medical institutions in Cairo including As-Salam International Hospital in Maadi, Teachers Hospital in Zamalek, and the National Liver Institute."}
+                    : "Physician specializing in Internal Medicine, Gastroenterology and Endoscopy, graduated from the Faculty of Medicine at Al-Azhar University. S. Master degree.in Internal Medicine — Cairo University (Kasr Al Ainy), along with a Diploma in Hospital Management. He practices at leading medical institutions in Cairo including As-Salam International Hospital in Maadi, Teachers Hospital in Zamalek, and the National Liver Institute."}
                 </p>
 
                 <div className="flex flex-col gap-3">
@@ -871,7 +840,7 @@ const LandingPage = () => {
                       : "Gastroenterology Physician — National Liver Institute — Cairo",
                     isAr
                       ? "د. ماجستير أمراض الباطنة — جامعة القاهرة (القصر العيني)"
-                      : "Dr. M.D. Internal Medicine — Cairo University (Kasr Al Ainy)",
+                      : "S. Master degree.Internal Medicine — Cairo University (Kasr Al Ainy)",
                     isAr
                       ? "دبلومة إدارة المستشفيات"
                       : "Diploma in Hospital Management",
@@ -1069,23 +1038,6 @@ const LandingPage = () => {
                 <Calendar className="w-4 h-4" />
                 {isAr ? "احجز موعد" : "Book Now"}
               </Link>
-              <Link
-                to="/appointments/lookup"
-                className="flex items-center gap-3 px-8 py-4 rounded-xl font-ui transition-all hover:-translate-y-0.5"
-                style={{
-                  background: 'rgba(0,102,255,0.06)',
-                  color: 'var(--blue)',
-                  fontSize: '13px',
-                  fontWeight: 700,
-                  letterSpacing: '0.1em',
-                  textTransform: 'uppercase',
-                  border: '1px solid rgba(0,102,255,0.2)',
-                  textDecoration: 'none',
-                }}
-              >
-                <Search className="w-4 h-4" />
-                {t("manageBooking")}
-              </Link>
               <a
                 href="tel:+201206070140"
                 className="flex items-center gap-3 px-8 py-4 rounded-xl font-ui transition-all hover:-translate-y-0.5"
@@ -1229,4 +1181,3 @@ const LandingPage = () => {
 };
 
 export default LandingPage;
-

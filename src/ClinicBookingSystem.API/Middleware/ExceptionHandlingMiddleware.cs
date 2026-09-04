@@ -1,5 +1,6 @@
 using ClinicBookingSystem.Domain.Exceptions;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using System.Net;
 using System.Text.Json;
 
@@ -31,22 +32,26 @@ public class ExceptionHandlingMiddleware
 
     private static Task HandleExceptionAsync(HttpContext context, Exception exception)
     {
-        var (statusCode, title) = exception switch
+        var (statusCode, title, detail) = exception switch
         {
-            NotFoundException => (HttpStatusCode.NotFound, "Resource Not Found"),
-            SchedulingConflictException => (HttpStatusCode.Conflict, "Scheduling Conflict"),
-            UnauthorizedActionException => (HttpStatusCode.Forbidden, "Forbidden"),
-            EventFullException => (HttpStatusCode.BadRequest, "Session Full"),
-            InvalidStatusTransitionException => (HttpStatusCode.BadRequest, "Invalid Status Transition"),
-            DomainException => (HttpStatusCode.BadRequest, "Business Rule Violation"),
-            _ => (HttpStatusCode.InternalServerError, "An unexpected error occurred.")
+            NotFoundException => (HttpStatusCode.NotFound, "Resource Not Found", exception.Message),
+            SchedulingConflictException => (HttpStatusCode.Conflict, "Scheduling Conflict", exception.Message),
+            UnauthorizedException => (HttpStatusCode.Unauthorized, "Unauthorized", exception.Message),
+            UnauthorizedActionException => (HttpStatusCode.Forbidden, "Forbidden", exception.Message),
+            EventFullException => (HttpStatusCode.BadRequest, "Session Full", exception.Message),
+            InvalidStatusTransitionException => (HttpStatusCode.BadRequest, "Invalid Status Transition", exception.Message),
+            DomainException => (HttpStatusCode.BadRequest, "Business Rule Violation", exception.Message),
+            DbUpdateException dbEx when dbEx.InnerException?.Message.Contains("IX_PatientAppointments_DoctorId_SlotDateTime") == true
+                || dbEx.Message.Contains("IX_PatientAppointments_DoctorId_SlotDateTime")
+                => (HttpStatusCode.Conflict, "Scheduling Conflict", "This time slot has just been booked by another user. Please choose a different slot."),
+            _ => (HttpStatusCode.InternalServerError, "An unexpected error occurred.", exception.Message)
         };
 
         var problem = new ProblemDetails
         {
             Status = (int)statusCode,
             Title = title,
-            Detail = exception.Message,
+            Detail = detail,
             Instance = context.Request.Path
         };
 

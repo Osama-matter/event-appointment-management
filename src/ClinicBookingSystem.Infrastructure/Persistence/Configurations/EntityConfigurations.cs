@@ -79,7 +79,11 @@ public class NotificationConfiguration : IEntityTypeConfiguration<Notification>
     public void Configure(EntityTypeBuilder<Notification> builder)
     {
         builder.HasKey(n => n.Id);
-        builder.HasOne(n => n.User).WithMany(u => u.Notifications).HasForeignKey(n => n.UserId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne(n => n.User)
+            .WithMany(u => u.Notifications)
+            .HasForeignKey(n => n.UserId)
+            .IsRequired(false)
+            .OnDelete(DeleteBehavior.SetNull);
         // HasQueryFilter for IsDeleted is handled by the combined filter in ApplicationDbContext.OnModelCreating
     }
 }

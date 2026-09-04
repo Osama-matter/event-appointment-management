@@ -18,6 +18,7 @@ public interface ITokenService
 {
     string GenerateAccessToken(Guid userId, string email, UserRole role, Guid tenantId);
     string GenerateRefreshToken();
+    string HashToken(string token);
     bool ValidateRefreshToken(string token, string storedHash);
 }
 
@@ -39,6 +40,9 @@ public interface IReportExportService
 
 public interface IFileService
 {
+    Task<string> SaveMedicalFileAsync(Stream fileStream, string originalFileName, CancellationToken cancellationToken = default);
+    Task<(Stream Stream, string ContentType, string FileName)> GetMedicalFileAsync(string fileIdentifier, CancellationToken cancellationToken = default);
+    void DeleteMedicalFile(string fileIdentifier);
     Task<string> SaveFileAsync(Stream fileStream, string fileName, string subDirectory, CancellationToken cancellationToken = default);
     void DeleteFile(string filePath);
 }

@@ -5,7 +5,6 @@ using ClinicBookingSystem.Domain.Interfaces;
 using MediatR;
 
 namespace ClinicBookingSystem.Application.Features.Visits;
-public record UploadVisitImageCommand(Stream FileStream, string FileName) : IRequest<string>;
 
 public class VisitHandlers : 
     IRequestHandler<CreateVisitCommand, VisitSummaryDto>,
@@ -17,18 +16,64 @@ public class VisitHandlers :
     IRequestHandler<AddDiagnosisCommand, Unit>,
     IRequestHandler<UploadVisitImageCommand, string>,
     IRequestHandler<GetVisitByIdQuery, VisitDetailDto>,
-    IRequestHandler<GetVisitsByPatientQuery, IEnumerable<VisitSummaryDto>>
+    IRequestHandler<GetVisitsByPatientQuery, IEnumerable<VisitSummaryDto>>,
+    IRequestHandler<GetVisitFileQuery, (Stream Stream, string ContentType, string FileName)>
 {
     private readonly IUnitOfWork _uow;
     private readonly IFileService _fileService;
-    public VisitHandlers(IUnitOfWork uow, IFileService fileService)
+    private readonly ICurrentUserService _currentUser;
+
+    public VisitHandlers(IUnitOfWork uow, IFileService fileService, ICurrentUserService currentUser)
     {
         _uow = uow;
         _fileService = fileService;
+        _currentUser = currentUser;
+    }
+
+    private bool IsAdminOrSuperAdmin =>
+        _currentUser.Role == "SuperAdmin" || _currentUser.Role == "Admin"
+        || _currentUser.Role == "6" || _currentUser.Role == "2";
+
+    private bool IsStaff =>
+        IsAdminOrSuperAdmin || _currentUser.Role == "Receptionist" || _currentUser.Role == "3";
+
+    private bool IsDoctor =>
+        _currentUser.Role == "Doctor" || _currentUser.Role == "4";
+
+    private bool IsDoctorOrStaff =>
+        IsStaff || IsDoctor;
+
+    private async Task<bool> IsAssignedDoctorAsync(Guid doctorId, Guid currentUserId, CancellationToken ct)
+    {
+        if (!IsDoctor && !IsAdminOrSuperAdmin) return false;
+        if (IsAdminOrSuperAdmin) return true;
+
+        var doctor = await _uow.Doctors.GetByIdAsync(doctorId, ct);
+        if (doctor != null && doctor.UserId == currentUserId) return true;
+
+        var doctors = await _uow.Doctors.GetAllAsync(d => d.UserId == currentUserId, ct);
+        return doctors.Any(d => d.Id == doctorId);
+    }
+
+    private async Task<bool> IsOwningPatientAsync(Guid patientId, Guid currentUserId, CancellationToken ct)
+    {
+        if (patientId == currentUserId) return true;
+
+        var patient = await _uow.Patients.GetByIdAsync(patientId, ct);
+        if (patient != null && patient.UserId.HasValue && patient.UserId.Value == currentUserId)
+            return true;
+
+        return false;
     }
 
     public async Task<VisitSummaryDto> Handle(CreateVisitCommand request, CancellationToken cancellationToken)
     {
+        if (!_currentUser.IsAuthenticated || !_currentUser.UserId.HasValue)
+            throw new UnauthorizedActionException("Authentication required.");
+
+        if (!IsDoctorOrStaff)
+            throw new UnauthorizedActionException("Only clinical staff can create visit records.");
+
         var visit = new Visit
         {
             PatientId = request.PatientId,
@@ -47,6 +92,15 @@ public class VisitHandlers :
 
     public async Task<VisitDetailDto> Handle(CreateComprehensiveVisitCommand request, CancellationToken cancellationToken)
     {
+        if (!_currentUser.IsAuthenticated || !_currentUser.UserId.HasValue)
+            throw new UnauthorizedActionException("Authentication required.");
+
+        if (!IsDoctor && !IsAdminOrSuperAdmin)
+            throw new UnauthorizedActionException("Only doctors or administrators can create comprehensive clinical visit records.");
+
+        if (IsDoctor && !await IsAssignedDoctorAsync(request.DoctorId, _currentUser.UserId.Value, cancellationToken))
+            throw new UnauthorizedActionException("Doctors can only create clinical records for themselves.");
+
         var visit = new Visit
         {
             PatientId = request.PatientId,
@@ -148,18 +202,34 @@ public class VisitHandlers :
         }
 
         await _uow.SaveChangesAsync(cancellationToken);
+        
         return await Handle(new GetVisitByIdQuery(visit.Id), cancellationToken);
     }
 
     public async Task<VisitDetailDto> Handle(UpdateComprehensiveVisitCommand request, CancellationToken cancellationToken)
     {
-        var visit = await _uow.Visits.GetByIdAsync(request.Id, cancellationToken, 
-            v => v.Vitals, v => v.Examination, v => v.Diagnoses, v => v.Prescriptions,
-            v => v.LabOrders, v => v.ImagingOrders, v => v.Results) 
-            ?? throw new NotFoundException(nameof(Visit), request.Id);
+        if (!_currentUser.IsAuthenticated || !_currentUser.UserId.HasValue)
+            throw new UnauthorizedActionException("Authentication required.");
 
-        // Update scalar properties
-        visit.DoctorId = request.DoctorId;
+        var visit = await _uow.Visits.GetByIdAsync(request.Id, cancellationToken,
+            v => v.Vitals,
+            v => v.Examination,
+            v => v.Diagnoses,
+            v => v.Prescriptions,
+            v => v.LabOrders,
+            v => v.ImagingOrders,
+            v => v.Results,
+            v => v.Doctor);
+
+        if (visit == null)
+            throw new NotFoundException(nameof(Visit), request.Id);
+
+        if (!IsAdminOrSuperAdmin)
+        {
+            if (!IsDoctor || !await IsAssignedDoctorAsync(visit.DoctorId, _currentUser.UserId.Value, cancellationToken))
+                throw new UnauthorizedActionException("You are not authorized to modify this clinical visit.");
+        }
+
         visit.VisitType = request.VisitType;
         visit.VisitDate = request.VisitDate;
         visit.Symptoms = request.Symptoms;
@@ -167,14 +237,8 @@ public class VisitHandlers :
 
         // Map Vitals
         if (request.Vitals == null && visit.Vitals != null) {
-            visit.Vitals.BloodPressure = null;
-            visit.Vitals.HeartRate = null;
-            visit.Vitals.Temperature = null;
-            visit.Vitals.Weight = null;
-            visit.Vitals.Height = null;
-            visit.Vitals.PO2 = null;
-            visit.Vitals.RBS = null;
-            visit.Vitals.BMI = null;
+            await _uow.Vitals.DeleteAsync(visit.Vitals, cancellationToken);
+            visit.Vitals = null;
         } else if (request.Vitals != null) {
             if (visit.Vitals == null) {
                 visit.Vitals = new Vitals { VisitId = visit.Id };
@@ -192,33 +256,8 @@ public class VisitHandlers :
 
         // Map Examination
         if (request.Examination == null && visit.Examination != null) {
-            visit.Examination.GeneralExamination = null;
-            visit.Examination.LocalExamination = null;
-            visit.Examination.PhysicalNotes = null;
-            visit.Examination.Resp_Inspection = null;
-            visit.Examination.Resp_Palpation = null;
-            visit.Examination.Resp_Percussion = null;
-            visit.Examination.Resp_Auscultation = null;
-            visit.Examination.Cvs_Pulse = null;
-            visit.Examination.Cvs_HeartSounds = null;
-            visit.Examination.Cvs_Murmurs = null;
-            visit.Examination.Cvs_Edema = null;
-            visit.Examination.Cns_Consciousness = null;
-            visit.Examination.Cns_MotorPower = null;
-            visit.Examination.Cns_Sensation = null;
-            visit.Examination.Cns_Reflexes = null;
-            visit.Examination.Git_Inspection = null;
-            visit.Examination.Git_Palpation = null;
-            visit.Examination.Git_Percussion = null;
-            visit.Examination.Git_Auscultation = null;
-            visit.Examination.Msk_Swelling = null;
-            visit.Examination.Msk_Tenderness = null;
-            visit.Examination.Msk_Rom = null;
-            visit.Examination.Msk_Deformity = null;
-            visit.Examination.Skin_Rash = null;
-            visit.Examination.Skin_Ulcers = null;
-            visit.Examination.Skin_Pigmentation = null;
-            visit.Examination.Skin_Infection = null;
+            await _uow.Examinations.DeleteAsync(visit.Examination, cancellationToken);
+            visit.Examination = null;
         } else if (request.Examination != null) {
             if (visit.Examination == null) {
                 visit.Examination = new Examination { VisitId = visit.Id };
@@ -322,9 +361,18 @@ public class VisitHandlers :
 
     public async Task<Unit> Handle(DeleteVisitCommand request, CancellationToken cancellationToken)
     {
-        var visit = await _uow.Visits.GetByIdAsync(request.Id, cancellationToken)
+        if (!_currentUser.IsAuthenticated || !_currentUser.UserId.HasValue)
+            throw new UnauthorizedActionException("Authentication required.");
+
+        var visit = await _uow.Visits.GetByIdAsync(request.Id, cancellationToken, v => v.Doctor)
             ?? throw new NotFoundException(nameof(Visit), request.Id);
-            
+
+        if (!IsAdminOrSuperAdmin)
+        {
+            if (!IsDoctor || !await IsAssignedDoctorAsync(visit.DoctorId, _currentUser.UserId.Value, cancellationToken))
+                throw new UnauthorizedActionException("Only administrators or the assigned doctor can delete a visit record.");
+        }
+
         await _uow.Visits.DeleteAsync(visit, cancellationToken);
         await _uow.SaveChangesAsync(cancellationToken);
         return Unit.Value;
@@ -332,7 +380,15 @@ public class VisitHandlers :
 
     public async Task<Unit> Handle(AddVitalsCommand request, CancellationToken cancellationToken)
     {
-        var visit = await _uow.Visits.GetByIdAsync(request.VisitId, cancellationToken) ?? throw new NotFoundException(nameof(Visit), request.VisitId);
+        if (!_currentUser.IsAuthenticated || !_currentUser.UserId.HasValue)
+            throw new UnauthorizedActionException("Authentication required.");
+
+        if (!IsDoctorOrStaff)
+            throw new UnauthorizedActionException("Only clinical staff can record patient vitals.");
+
+        var visit = await _uow.Visits.GetByIdAsync(request.VisitId, cancellationToken)
+            ?? throw new NotFoundException(nameof(Visit), request.VisitId);
+
         var vitals = new Vitals
         {
             VisitId = request.VisitId,
@@ -351,7 +407,18 @@ public class VisitHandlers :
 
     public async Task<Unit> Handle(AddPrescriptionCommand request, CancellationToken cancellationToken)
     {
-        var visit = await _uow.Visits.GetByIdAsync(request.VisitId, cancellationToken) ?? throw new NotFoundException(nameof(Visit), request.VisitId);
+        if (!_currentUser.IsAuthenticated || !_currentUser.UserId.HasValue)
+            throw new UnauthorizedActionException("Authentication required.");
+
+        var visit = await _uow.Visits.GetByIdAsync(request.VisitId, cancellationToken, v => v.Doctor)
+            ?? throw new NotFoundException(nameof(Visit), request.VisitId);
+
+        if (!IsAdminOrSuperAdmin)
+        {
+            if (!IsDoctor || !await IsAssignedDoctorAsync(visit.DoctorId, _currentUser.UserId.Value, cancellationToken))
+                throw new UnauthorizedActionException("Only doctors can prescribe medications.");
+        }
+
         var prescription = new Prescription
         {
             VisitId = request.VisitId,
@@ -367,7 +434,18 @@ public class VisitHandlers :
 
     public async Task<Unit> Handle(AddDiagnosisCommand request, CancellationToken cancellationToken)
     {
-        var visit = await _uow.Visits.GetByIdAsync(request.VisitId, cancellationToken) ?? throw new NotFoundException(nameof(Visit), request.VisitId);
+        if (!_currentUser.IsAuthenticated || !_currentUser.UserId.HasValue)
+            throw new UnauthorizedActionException("Authentication required.");
+
+        var visit = await _uow.Visits.GetByIdAsync(request.VisitId, cancellationToken, v => v.Doctor)
+            ?? throw new NotFoundException(nameof(Visit), request.VisitId);
+
+        if (!IsAdminOrSuperAdmin)
+        {
+            if (!IsDoctor || !await IsAssignedDoctorAsync(visit.DoctorId, _currentUser.UserId.Value, cancellationToken))
+                throw new UnauthorizedActionException("Only doctors can record medical diagnoses.");
+        }
+
         var diagnosis = new Diagnosis
         {
             VisitId = request.VisitId,
@@ -378,21 +456,44 @@ public class VisitHandlers :
         await _uow.SaveChangesAsync(cancellationToken);
         return Unit.Value;
     }
-    public async Task<string> Handle(UploadVisitImageCommand request, CancellationToken cancellationToken)
-    {
-        return await _fileService.SaveFileAsync(request.FileStream, request.FileName, "visits", cancellationToken);
-    }
+
     public async Task<VisitDetailDto> Handle(GetVisitByIdQuery request, CancellationToken cancellationToken)
     {
-        var visit = await _uow.Visits.GetByIdAsync(request.Id, cancellationToken,
+        if (!_currentUser.IsAuthenticated || !_currentUser.UserId.HasValue)
+            throw new UnauthorizedActionException("Authentication required.");
+
+        var currentUserId = _currentUser.UserId.Value;
+
+        var visit = await _uow.Visits.GetByIdAsync(
+            request.Id,
+            cancellationToken,
             v => v.Vitals,
             v => v.Examination,
             v => v.Diagnoses,
             v => v.Prescriptions,
             v => v.LabOrders,
             v => v.ImagingOrders,
-            v => v.Results)
-            ?? throw new NotFoundException(nameof(Visit), request.Id);
+            v => v.Results,
+            v => v.Doctor,
+            v => v.Patient);
+
+        if (visit == null)
+            throw new NotFoundException(nameof(Visit), request.Id);
+
+        if (!IsStaff)
+        {
+            bool isDoctor = (visit.Doctor != null && visit.Doctor.UserId == currentUserId)
+                            || await IsAssignedDoctorAsync(visit.DoctorId, currentUserId, cancellationToken);
+
+            bool isPatient = (visit.PatientId == currentUserId)
+                             || (visit.Patient != null && visit.Patient.UserId == currentUserId)
+                             || await IsOwningPatientAsync(visit.PatientId, currentUserId, cancellationToken);
+
+            if (!isDoctor && !isPatient)
+            {
+                throw new UnauthorizedActionException("You do not have permission to access this medical record.");
+            }
+        }
 
         return new VisitDetailDto(
             visit.Id,
@@ -451,6 +552,20 @@ public class VisitHandlers :
 
     public async Task<IEnumerable<VisitSummaryDto>> Handle(GetVisitsByPatientQuery request, CancellationToken cancellationToken)
     {
+        if (!_currentUser.IsAuthenticated || !_currentUser.UserId.HasValue)
+            throw new UnauthorizedActionException("Authentication required.");
+
+        var currentUserId = _currentUser.UserId.Value;
+
+        if (!IsDoctorOrStaff)
+        {
+            bool isOwningPatient = await IsOwningPatientAsync(request.PatientId, currentUserId, cancellationToken);
+            if (!isOwningPatient)
+            {
+                throw new UnauthorizedActionException("You can only view your own visit history.");
+            }
+        }
+
         var visits = await _uow.Visits.GetAllAsync(
             v => v.PatientId == request.PatientId,
             cancellationToken,
@@ -470,5 +585,82 @@ public class VisitHandlers :
             v.Prescriptions.Select(p => new PrescriptionDto(p.Id, p.MedicationName, p.Dosage, p.Instructions, p.Duration)).ToList(),
             v.ImagingOrders.Select(i => new ImagingOrderDto(i.Id, i.ImagingType, i.BodyPart, i.ImageData, i.ImageUrl, i.OrderDate)).ToList()
         ));
+    }
+
+    public async Task<string> Handle(UploadVisitImageCommand request, CancellationToken cancellationToken)
+    {
+        if (!_currentUser.IsAuthenticated || !_currentUser.UserId.HasValue)
+            throw new UnauthorizedActionException("Authentication required.");
+
+        if (!IsDoctorOrStaff)
+            throw new UnauthorizedActionException("Only clinical staff can upload medical files.");
+
+        var fileId = await _fileService.SaveMedicalFileAsync(request.FileStream, request.FileName, cancellationToken);
+        return $"/api/Visits/files/{fileId}";
+    }
+
+    public async Task<(Stream Stream, string ContentType, string FileName)> Handle(GetVisitFileQuery request, CancellationToken cancellationToken)
+    {
+        if (!_currentUser.IsAuthenticated || _currentUser.UserId == null)
+            throw new UnauthorizedActionException("Authentication required to access medical attachments.");
+
+        var currentUserId = _currentUser.UserId.Value;
+        var targetFileId = Path.GetFileName(request.FileId.TrimStart('/', '\\'));
+
+        // Lookup visit attachment across ImagingOrders and Results
+        var imagingOrders = await _uow.ImagingOrders.GetAllAsync(
+            i => i.ImageUrl != null && (i.ImageUrl.EndsWith(targetFileId) || i.ImageUrl.Contains(targetFileId)),
+            cancellationToken,
+            i => i.Visit);
+
+        var imaging = imagingOrders.FirstOrDefault();
+        Guid? visitId = imaging?.VisitId ?? imaging?.Visit?.Id;
+
+        if (!visitId.HasValue)
+        {
+            var results = await _uow.Results.GetAllAsync(
+                r => r.ImageUrl != null && (r.ImageUrl.EndsWith(targetFileId) || r.ImageUrl.Contains(targetFileId)),
+                cancellationToken,
+                r => r.Visit);
+
+            var result = results.FirstOrDefault();
+            visitId = result?.VisitId ?? result?.Visit?.Id;
+        }
+
+        if (visitId.HasValue)
+        {
+            var visit = await _uow.Visits.GetByIdAsync(
+                visitId.Value,
+                cancellationToken,
+                v => v.Doctor,
+                v => v.Patient);
+
+            if (visit != null)
+            {
+                if (!IsStaff)
+                {
+                    bool isDoctor = (visit.Doctor != null && visit.Doctor.UserId == currentUserId)
+                                    || await IsAssignedDoctorAsync(visit.DoctorId, currentUserId, cancellationToken);
+
+                    bool isPatient = (visit.PatientId == currentUserId)
+                                     || (visit.Patient != null && visit.Patient.UserId == currentUserId)
+                                     || await IsOwningPatientAsync(visit.PatientId, currentUserId, cancellationToken);
+
+                    if (!isDoctor && !isPatient)
+                    {
+                        throw new UnauthorizedActionException("You do not have permission to access this medical attachment.");
+                    }
+                }
+            }
+        }
+        else
+        {
+            if (!IsDoctorOrStaff)
+            {
+                throw new UnauthorizedActionException("Medical file is not linked or caller is not authorized.");
+            }
+        }
+
+        return await _fileService.GetMedicalFileAsync(targetFileId, cancellationToken);
     }
 }

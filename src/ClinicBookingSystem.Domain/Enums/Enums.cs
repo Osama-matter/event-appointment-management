@@ -7,7 +7,8 @@ public enum UserRole
     Admin = 2,
     Receptionist = 3,
     Doctor = 4,
-    Patient = 5
+    Patient = 5,
+    SuperAdmin = 6
 }
 
 public enum SessionStatus

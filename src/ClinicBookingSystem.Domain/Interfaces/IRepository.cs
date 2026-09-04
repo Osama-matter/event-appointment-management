@@ -23,6 +23,7 @@ public interface IUnitOfWork
 {
     IRepository<Tenant> Tenants { get; }
     IRepository<User> Users { get; }
+    IRepository<RefreshToken> RefreshTokens { get; }
     IRepository<PatientAppointment> Appointments { get; }
     IRepository<Doctor> Doctors { get; }
     IRepository<Schedule> Schedules { get; }

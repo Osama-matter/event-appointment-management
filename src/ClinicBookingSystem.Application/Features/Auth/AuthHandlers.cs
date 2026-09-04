@@ -99,17 +99,26 @@ public class LoginCommandHandler : IRequestHandler<LoginCommand, AuthTokenDto>
             u => u.Email == request.Email.ToLowerInvariant(),
             cancellationToken);
         var user = users.FirstOrDefault()
-            ?? throw new UnauthorizedActionException("Invalid email or password.");
+            ?? throw new UnauthorizedException("Invalid email or password.");
 
         if (!BC.Verify(request.Password, user.PasswordHash))
-            throw new UnauthorizedActionException("Invalid email or password.");
+            throw new UnauthorizedException("Invalid email or password.");
 
         var accessToken = _tokenService.GenerateAccessToken(user.Id, user.Email, user.Role, user.TenantId ?? Guid.Empty);
         var refreshToken = _tokenService.GenerateRefreshToken();
+        var tokenHash = _tokenService.HashToken(refreshToken);
 
-        user.RefreshToken = BC.HashPassword(refreshToken);
-        user.RefreshTokenExpiry = DateTime.UtcNow.AddDays(7);
-        await _uow.Users.UpdateAsync(user, cancellationToken);
+        var refreshTokenEntity = new RefreshToken
+        {
+            Id = Guid.NewGuid(),
+            UserId = user.Id,
+            TokenHash = tokenHash,
+            ExpiresAt = DateTime.UtcNow.AddDays(7),
+            CreatedAt = DateTime.UtcNow,
+            IsRevoked = false
+        };
+
+        await _uow.RefreshTokens.AddAsync(refreshTokenEntity, cancellationToken);
         await _uow.SaveChangesAsync(cancellationToken);
 
         var userDto = new UserDto(user.Id, user.Name, user.Email, ((int)user.Role).ToString(), user.CreatedAt);
@@ -130,26 +139,116 @@ public class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCommand, A
 
     public async Task<AuthTokenDto> Handle(RefreshTokenCommand request, CancellationToken cancellationToken)
     {
-        var users = await _uow.Users.GetAllAsync(
-            u => u.RefreshToken != null,
-            cancellationToken);
-        var user = users.FirstOrDefault(u => BC.Verify(request.RefreshToken, u.RefreshToken))
-            ?? throw new UnauthorizedActionException("Invalid refresh token.");
+        if (string.IsNullOrWhiteSpace(request.RefreshToken))
+            throw new UnauthorizedException("Invalid refresh token.");
 
-        if (user.RefreshTokenExpiry < DateTime.UtcNow)
-            throw new UnauthorizedActionException("Refresh token expired.");
+        var tokenHash = _tokenService.HashToken(request.RefreshToken);
 
-        var accessToken = _tokenService.GenerateAccessToken(user.Id, user.Email, user.Role, user.TenantId ?? Guid.Empty);
+        var tokens = await _uow.RefreshTokens.GetAllAsync(
+            r => r.TokenHash == tokenHash,
+            cancellationToken,
+            r => r.User);
+
+        var tokenRecord = tokens.FirstOrDefault()
+            ?? throw new UnauthorizedException("Invalid refresh token.");
+
+        // Theft / Reuse Detection: Replaying a revoked token invalidates all sessions for this user
+        if (tokenRecord.IsRevoked)
+        {
+            var activeTokens = await _uow.RefreshTokens.GetAllAsync(
+                r => r.UserId == tokenRecord.UserId && !r.IsRevoked,
+                cancellationToken);
+
+            foreach (var active in activeTokens)
+            {
+                active.IsRevoked = true;
+                active.RevokedAt = DateTime.UtcNow;
+                await _uow.RefreshTokens.UpdateAsync(active, cancellationToken);
+            }
+            await _uow.SaveChangesAsync(cancellationToken);
+
+            throw new UnauthorizedException("Refresh token reuse detected. All sessions terminated.");
+        }
+
+        if (tokenRecord.ExpiresAt < DateTime.UtcNow)
+        {
+            tokenRecord.IsRevoked = true;
+            tokenRecord.RevokedAt = DateTime.UtcNow;
+            await _uow.RefreshTokens.UpdateAsync(tokenRecord, cancellationToken);
+            await _uow.SaveChangesAsync(cancellationToken);
+            throw new UnauthorizedException("Refresh token expired.");
+        }
+
+        var user = tokenRecord.User 
+            ?? await _uow.Users.GetByIdAsync(tokenRecord.UserId, cancellationToken)
+            ?? throw new UnauthorizedException("User account not found.");
+
+        // Rotate token
+        tokenRecord.IsRevoked = true;
+        tokenRecord.RevokedAt = DateTime.UtcNow;
+
+        var newAccessToken = _tokenService.GenerateAccessToken(user.Id, user.Email, user.Role, user.TenantId ?? Guid.Empty);
         var newRefreshToken = _tokenService.GenerateRefreshToken();
+        var newTokenHash = _tokenService.HashToken(newRefreshToken);
 
-        user.RefreshToken = BC.HashPassword(newRefreshToken);
-        user.RefreshTokenExpiry = DateTime.UtcNow.AddDays(7);
-        
-        await _uow.Users.UpdateAsync(user, cancellationToken);
+        tokenRecord.ReplacedByTokenHash = newTokenHash;
+        await _uow.RefreshTokens.UpdateAsync(tokenRecord, cancellationToken);
+
+        var newTokenRecord = new RefreshToken
+        {
+            Id = Guid.NewGuid(),
+            UserId = user.Id,
+            TokenHash = newTokenHash,
+            ExpiresAt = DateTime.UtcNow.AddDays(7),
+            CreatedAt = DateTime.UtcNow,
+            IsRevoked = false
+        };
+        await _uow.RefreshTokens.AddAsync(newTokenRecord, cancellationToken);
         await _uow.SaveChangesAsync(cancellationToken);
 
         var userDto = new UserDto(user.Id, user.Name, user.Email, ((int)user.Role).ToString(), user.CreatedAt);
-        return new AuthTokenDto(accessToken, newRefreshToken, DateTime.UtcNow.AddMinutes(15), userDto);
+        return new AuthTokenDto(newAccessToken, newRefreshToken, DateTime.UtcNow.AddMinutes(15), userDto);
+    }
+}
+
+public class LogoutCommandHandler : IRequestHandler<LogoutCommand, bool>
+{
+    private readonly IUnitOfWork _uow;
+    private readonly ITokenService _tokenService;
+
+    public LogoutCommandHandler(IUnitOfWork uow, ITokenService tokenService)
+    {
+        _uow = uow;
+        _tokenService = tokenService;
+    }
+
+    public async Task<bool> Handle(LogoutCommand request, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.RefreshToken))
+            return true;
+
+        try
+        {
+            var tokenHash = _tokenService.HashToken(request.RefreshToken);
+            var tokens = await _uow.RefreshTokens.GetAllAsync(
+                r => r.TokenHash == tokenHash,
+                cancellationToken);
+
+            var tokenRecord = tokens.FirstOrDefault();
+            if (tokenRecord != null && !tokenRecord.IsRevoked)
+            {
+                tokenRecord.IsRevoked = true;
+                tokenRecord.RevokedAt = DateTime.UtcNow;
+                await _uow.RefreshTokens.UpdateAsync(tokenRecord, cancellationToken);
+                await _uow.SaveChangesAsync(cancellationToken);
+            }
+        }
+        catch
+        {
+            // Idempotent: safe failover
+        }
+
+        return true;
     }
 }
 

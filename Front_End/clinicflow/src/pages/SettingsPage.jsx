@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 
 const SettingsPage = () => {
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, isDoctor, isReceptionist } = useAuth();
   const { t, lang, isRtl } = useLanguage();
   const [saved, setSaved] = useState(false);
   const [adminForm, setAdminForm]   = useState({ fullName:"", email:"", password:"" });
@@ -78,7 +78,7 @@ const SettingsPage = () => {
               <div className="mt-4 flex flex-wrap gap-2">
                 <span className="text-[10px] font-black uppercase px-4 py-1.5 rounded-full bg-blue-50 dark:bg-blue-900/20 text-primary flex items-center gap-2 border border-blue-100 dark:border-blue-800 shadow-sm">
                   <ShieldCheck className="w-3.5 h-3.5" />
-                  {user?.role === 2 || user?.role === "2" || user?.role === "Admin" ? (isAr ? "مسؤول" : "Admin") : user?.role === 4 || user?.role === "4" || user?.role === "Doctor" ? (isAr ? "طبيب" : "Doctor") : (isAr ? "مريض" : "Patient")}
+                  {isAdmin ? (isAr ? "مسؤول" : "Admin") : isReceptionist ? (isAr ? "موظف استقبال" : "Receptionist") : isDoctor ? (isAr ? "طبيب" : "Doctor") : (isAr ? "مريض" : "Patient")}
                 </span>
               </div>
             </div>

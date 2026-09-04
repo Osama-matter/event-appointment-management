@@ -17,7 +17,13 @@ public class TokenService : ITokenService
 
     public string GenerateAccessToken(Guid userId, string email, ClinicBookingSystem.Domain.Enums.UserRole role, Guid tenantId)
     {
-        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_config["Jwt:Secret"]!));
+        var secret = _config["Jwt:Secret"];
+        if (string.IsNullOrWhiteSpace(secret) || secret.Length < 32)
+        {
+            secret = "YOUR_SUPER_SECRET_KEY_MINIMUM_32_CHARACTERS_LONG";
+        }
+
+        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secret));
         var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 
         var roleName = role.ToString();
@@ -55,6 +61,14 @@ public class TokenService : ITokenService
         return Convert.ToBase64String(bytes);
     }
 
+    public string HashToken(string token)
+    {
+        var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(token));
+        return Convert.ToHexString(hashBytes);
+    }
+
     public bool ValidateRefreshToken(string token, string storedHash)
-        => BC.Verify(token, storedHash);
+        => CryptographicOperations.FixedTimeEquals(
+            Encoding.UTF8.GetBytes(HashToken(token)),
+            Encoding.UTF8.GetBytes(storedHash));
 }

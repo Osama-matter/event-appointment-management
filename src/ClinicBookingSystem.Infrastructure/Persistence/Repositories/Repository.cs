@@ -1,4 +1,5 @@
 using ClinicBookingSystem.Domain.Entities;
+using ClinicBookingSystem.Domain.Exceptions;
 using ClinicBookingSystem.Domain.Interfaces;
 using Microsoft.EntityFrameworkCore;
 
@@ -78,6 +79,7 @@ public class UnitOfWork : IUnitOfWork
         _context = context;
         Tenants = new Repository<Tenant>(context);
         Users = new Repository<User>(context);
+        RefreshTokens = new Repository<RefreshToken>(context);
         Appointments = new Repository<PatientAppointment>(context);
         Doctors = new Repository<Doctor>(context);
         Schedules = new Repository<Schedule>(context);
@@ -98,6 +100,7 @@ public class UnitOfWork : IUnitOfWork
 
     public IRepository<Tenant> Tenants { get; }
     public IRepository<User> Users { get; }
+    public IRepository<RefreshToken> RefreshTokens { get; }
     public IRepository<PatientAppointment> Appointments { get; }
     public IRepository<Doctor> Doctors { get; }
     public IRepository<Schedule> Schedules { get; }
@@ -115,6 +118,23 @@ public class UnitOfWork : IUnitOfWork
     public IRepository<ImagingOrder> ImagingOrders { get; }
     public IRepository<Result> Results { get; }
 
-    public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
-        => _context.SaveChangesAsync(cancellationToken);
+    public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await _context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex)
+        {
+            var message = ex.InnerException?.Message ?? ex.Message;
+            if (message.Contains("IX_PatientAppointments_DoctorId_SlotDateTime", StringComparison.OrdinalIgnoreCase) ||
+                (message.Contains("DoctorId", StringComparison.OrdinalIgnoreCase) && message.Contains("SlotDateTime", StringComparison.OrdinalIgnoreCase)) ||
+                (message.Contains("PatientAppointment", StringComparison.OrdinalIgnoreCase) && message.Contains("duplicate", StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new SchedulingConflictException("This time slot is no longer available. Please choose a different slot.", ex);
+            }
+
+            throw;
+        }
+    }
 }

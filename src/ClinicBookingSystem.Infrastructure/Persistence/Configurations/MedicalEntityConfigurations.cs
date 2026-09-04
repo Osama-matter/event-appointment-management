@@ -14,6 +14,11 @@ public class PatientConfiguration : IEntityTypeConfiguration<Patient>
         builder.Property(p => p.Allergies).HasMaxLength(1000);
         builder.Property(p => p.ChronicDiseases).HasMaxLength(1000);
         builder.Property(p => p.DrugHistory).HasMaxLength(1000);
+        builder.HasOne(p => p.User)
+               .WithMany()
+               .HasForeignKey(p => p.UserId)
+               .IsRequired(false)
+               .OnDelete(DeleteBehavior.SetNull);
     }
 }
 
@@ -55,6 +60,7 @@ public class VitalsConfiguration : IEntityTypeConfiguration<Vitals>
         builder.Property(v => v.Height).HasColumnType("decimal(5,2)");
         builder.Property(v => v.PO2).HasColumnType("decimal(5,2)");
         builder.Property(v => v.RBS).HasColumnType("decimal(5,2)");
+        builder.Property(v => v.BMI).HasColumnType("decimal(5,2)");
     }
 }
 

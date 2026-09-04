@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
-import { authService } from "../services/api";
+import { authService, setAccessToken } from "../services/api";
 
 const AuthContext = createContext(null);
 
@@ -7,33 +7,36 @@ export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // Restore session on load
+  // Silent refresh on initial load using httpOnly cookie
   useEffect(() => {
-    const savedUser = localStorage.getItem("clinicflow_user");
-    const token = localStorage.getItem("clinicflow_token");
-    if (savedUser && savedUser !== "undefined" && token) {
+    const initializeAuth = async () => {
       try {
-        const parsedUser = JSON.parse(savedUser);
-        setUser(parsedUser);
-        if (parsedUser?.tenantId) {
-          localStorage.setItem("clinicflow_tenantId", parsedUser.tenantId);
+        const res = await authService.refreshToken();
+        const { accessToken, user: userData } = res.data;
+        setAccessToken(accessToken);
+        setUser(userData);
+        if (userData?.tenantId) {
+          localStorage.setItem("clinicflow_tenantId", userData.tenantId);
         }
-      } catch (e) {
-        console.error("Failed to parse saved user", e);
-        localStorage.removeItem("clinicflow_user");
+      } catch (err) {
+        setAccessToken(null);
+        setUser(null);
+      } finally {
+        setLoading(false);
       }
-    }
-    setLoading(false);
+    };
+
+    initializeAuth();
   }, []);
 
-  // POST /api/Auth/login → AuthTokenDto
+  // POST /api/Auth/login → AuthResponseDto: { accessToken, expiresAt, user: UserDto, refreshToken }
   const login = async (email, password) => {
     const res = await authService.login({ email, password });
-    // AuthTokenDto: { accessToken, refreshToken, expiresIn, user: UserDto }
     const { accessToken, refreshToken, user: userData } = res.data;
-    localStorage.setItem("clinicflow_token", accessToken);
-    localStorage.setItem("clinicflow_refreshToken", refreshToken);
-    localStorage.setItem("clinicflow_user", JSON.stringify(userData));
+    setAccessToken(accessToken);
+    if (refreshToken) {
+      localStorage.setItem("clinicflow_refreshToken", refreshToken);
+    }
     if (userData?.tenantId) {
       localStorage.setItem("clinicflow_tenantId", userData.tenantId);
     } else {
@@ -45,7 +48,6 @@ export const AuthProvider = ({ children }) => {
 
   // POST /api/Auth/register → RegisterCommand
   const register = async (data) => {
-    // Map fullName to Name for backend RegisterCommand
     const registerData = {
       name: data.fullName,
       email: data.email,
@@ -56,24 +58,27 @@ export const AuthProvider = ({ children }) => {
     return res.data;
   };
 
-  const logout = () => {
-    localStorage.removeItem("clinicflow_token");
-    localStorage.removeItem("clinicflow_refreshToken");
-    localStorage.removeItem("clinicflow_user");
-    localStorage.removeItem("clinicflow_tenantId");
-    setUser(null);
+  // POST /api/Auth/logout → revoke token & clear cookie
+  const logout = async () => {
+    try {
+      await authService.logout();
+    } catch (e) {
+      console.error("Logout request failed:", e);
+    } finally {
+      setAccessToken(null);
+      setUser(null);
+      localStorage.removeItem("clinicflow_refreshToken");
+      localStorage.removeItem("clinicflow_tenantId");
+    }
   };
 
   // Helper: check user roles (consistent with backend UserRole enum)
-  // Mapping based on UserRole enum: 1=User, 2=Admin, 3=Receptionist, 4=Doctor
-  const isAdmin = user?.role === 2 || user?.role === "2" || user?.role === "Admin";
+  // Mapping based on UserRole enum: 1=User (Patient), 2=Admin, 3=Receptionist, 4=Doctor, 5=Patient, 6=SuperAdmin
+  const isSuperAdmin = user?.role === 6 || user?.role === "6" || user?.role === "SuperAdmin";
+  const isAdmin = user?.role === 2 || user?.role === "2" || user?.role === "Admin" || isSuperAdmin;
   const isReceptionist = user?.role === 3 || user?.role === "3" || user?.role === "Receptionist";
   const isDoctor = user?.role === 4 || user?.role === "4" || user?.role === "Doctor";
-  const isPatient = user?.role === 5 || user?.role === "5" || user?.role === "Patient";
-
-  console.log("Current User:", user);
-  console.log("isAdmin:", isAdmin);
-  console.log("isDoctor:", isDoctor);
+  const isPatient = user?.role === 1 || user?.role === "1" || user?.role === "User" || user?.role === 5 || user?.role === "5" || user?.role === "Patient";
 
   return (
     <AuthContext.Provider value={{

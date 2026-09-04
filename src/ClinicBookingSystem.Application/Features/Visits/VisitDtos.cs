@@ -211,6 +211,8 @@ public record AddVitalsCommand(
     Guid VisitId,
     string? BloodPressure,
     int? HeartRate,
+
+
     decimal? Temperature,
     decimal? Weight,
     decimal? Height,
@@ -232,6 +234,7 @@ public record AddDiagnosisCommand(
     string Description
 ) : IRequest<Unit>;
 
-// ── Queries ───────────────────────────────────────────
+public record UploadVisitImageCommand(Stream FileStream, string FileName) : IRequest<string>;
 public record GetVisitByIdQuery(Guid Id) : IRequest<VisitDetailDto>;
 public record GetVisitsByPatientQuery(Guid PatientId) : IRequest<IEnumerable<VisitSummaryDto>>;
+public record GetVisitFileQuery(string FileId) : IRequest<(Stream Stream, string ContentType, string FileName)>;

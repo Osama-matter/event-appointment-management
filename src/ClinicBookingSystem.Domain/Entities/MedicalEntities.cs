@@ -22,6 +22,7 @@ public enum VisitType
 public class Patient : BaseEntity, ITenantEntity
 {
     public Guid? TenantId { get; set; }
+    public Guid? UserId { get; set; }
     public string Name { get; set; } = string.Empty;
     public string Phone { get; set; } = string.Empty;
     public GenderType Gender { get; set; }
@@ -32,6 +33,7 @@ public class Patient : BaseEntity, ITenantEntity
 
     // Navigation
     public Tenant? Tenant { get; set; }
+    public User? User { get; set; }
     public ICollection<Visit> Visits { get; set; } = new List<Visit>();
 }
 

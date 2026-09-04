@@ -35,8 +35,7 @@ const TopBar = ({ title, onMenuClick, hideUserActions = false }) => {
   };
 
   useEffect(() => {
-    const token = localStorage.getItem("clinicflow_token");
-    if (user && token && !hideUserActions) {
+    if (user && !hideUserActions) {
       fetchNotifications();
       const interval = setInterval(fetchNotifications, 120000);
       return () => clearInterval(interval);

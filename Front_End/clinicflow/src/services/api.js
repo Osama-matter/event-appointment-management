@@ -1,15 +1,14 @@
 import axios from "axios";
 
 // ─── Base config ─────────────────────────────────────────────────────────────
-const defaultApiBaseUrl = "https://clinicore.runasp.net/api";
+const defaultApiBaseUrl = "https://localhost:49965/api";
 
-export const API_BASE_URL = "https://clinicore.runasp.net/api";
-
-
+export const API_BASE_URL = "https://localhost:49965/api";
 
 const api = axios.create({
   baseURL: API_BASE_URL,
   headers: { "Content-Type": "application/json" },
+  withCredentials: true,
 });
 
 // Helper to get full URL for uploaded files
@@ -22,27 +21,53 @@ export const getFileUrl = (path) => {
   return `${baseUrl}${path.startsWith("/") ? "" : "/"}${path}`;
 };
 
-// Flag to prevent multiple refresh calls
-let isRefreshing = false;
-let failedQueue = [];
+// ─── In-Memory Access Token Management ───────────────────────────────────────
+let inMemoryAccessToken = null;
 
-const processQueue = (error, token = null) => {
-  failedQueue.forEach((prom) => {
-    if (error) {
-      prom.reject(error);
-    } else {
-      prom.resolve(token);
-    }
-  });
-  failedQueue = [];
+export const setAccessToken = (token) => {
+  inMemoryAccessToken = token;
 };
-// ─── Attach JWT and Tenant ID on every request ─────────────────────────────────────────────
+
+export const getAccessToken = () => inMemoryAccessToken;
+
+// ─── Single-Flight Refresh Mutex ─────────────────────────────────────────────
+let refreshPromise = null;
+
+export const performRefreshToken = () => {
+  if (!refreshPromise) {
+    const storedRefreshToken = localStorage.getItem("clinicflow_refreshToken");
+    refreshPromise = api
+      .post("/Auth/refresh-token", storedRefreshToken ? { refreshToken: storedRefreshToken } : {})
+      .then((res) => {
+        const { accessToken, refreshToken } = res.data;
+        setAccessToken(accessToken);
+        if (refreshToken) {
+          localStorage.setItem("clinicflow_refreshToken", refreshToken);
+        }
+        return res;
+      })
+      .catch((err) => {
+        setAccessToken(null);
+        localStorage.removeItem("clinicflow_refreshToken");
+        throw err;
+      })
+      .finally(() => {
+        refreshPromise = null;
+      });
+  }
+  return refreshPromise;
+};
+
+// ─── Attach JWT and Tenant ID on every request ───────────────────────────────
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem("clinicflow_token");
-  if (token) config.headers.Authorization = `Bearer ${token}`;
+  if (inMemoryAccessToken) {
+    config.headers.Authorization = `Bearer ${inMemoryAccessToken}`;
+  }
 
   const tenantId = localStorage.getItem("clinicflow_tenantId");
-  if (tenantId) config.headers["X-Tenant-Id"] = tenantId;
+  if (tenantId) {
+    config.headers["X-Tenant-Id"] = tenantId;
+  }
 
   return config;
 });
@@ -57,58 +82,33 @@ export const clinicService = {
   clearSelectedClinic: () => localStorage.removeItem("clinicflow_tenantId"),
 };
 
-// ─── Refresh Token Logic ──────────────────────────────────────────────────────
+// ─── Response Interceptor (Single-Flight Mutex 401 Handling) ─────────────────
 api.interceptors.response.use(
   (res) => res,
   async (err) => {
     const originalRequest = err.config;
 
-    // If error is 401 and not already retrying
+    // Do not attempt refresh on auth endpoints to prevent infinite loops
+    if (
+      originalRequest?.url?.includes("/Auth/refresh-token") ||
+      originalRequest?.url?.includes("/Auth/login") ||
+      originalRequest?.url?.includes("/Auth/register") ||
+      originalRequest?.url?.includes("/Auth/logout")
+    ) {
+      return Promise.reject(err);
+    }
+
     if (err.response?.status === 401 && !originalRequest._retry) {
-      if (isRefreshing) {
-        return new Promise((resolve, reject) => {
-          failedQueue.push({ resolve, reject });
-        })
-          .then((token) => {
-            originalRequest.headers.Authorization = `Bearer ${token}`;
-            return api(originalRequest);
-          })
-          .catch((err) => Promise.reject(err));
-      }
-
       originalRequest._retry = true;
-      isRefreshing = true;
-
-      const refreshToken = localStorage.getItem("clinicflow_refreshToken");
-      const accessToken = localStorage.getItem("clinicflow_token");
-
-      if (!refreshToken) {
-        logoutAndRedirect();
-        return Promise.reject(err);
-      }
 
       try {
-        const res = await axios.post(`${API_BASE_URL}/Auth/refresh-token`, {
-          accessToken,
-          refreshToken,
-        });
-
-        const { accessToken: newAccessToken, refreshToken: newRefreshToken } = res.data;
-
-        localStorage.setItem("clinicflow_token", newAccessToken);
-        localStorage.setItem("clinicflow_refreshToken", newRefreshToken);
-
-        api.defaults.headers.common["Authorization"] = `Bearer ${newAccessToken}`;
+        const res = await performRefreshToken();
+        const newAccessToken = res.data.accessToken;
         originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
-
-        processQueue(null, newAccessToken);
         return api(originalRequest);
       } catch (refreshError) {
-        processQueue(refreshError, null);
         logoutAndRedirect();
         return Promise.reject(refreshError);
-      } finally {
-        isRefreshing = false;
       }
     }
 
@@ -117,9 +117,7 @@ api.interceptors.response.use(
 );
 
 const logoutAndRedirect = () => {
-  localStorage.removeItem("clinicflow_token");
-  localStorage.removeItem("clinicflow_refreshToken");
-  localStorage.removeItem("clinicflow_user");
+  setAccessToken(null);
   if (window.location.pathname !== "/login") {
     window.location.href = "/login";
   }
@@ -130,6 +128,7 @@ const logoutAndRedirect = () => {
 //  POST /api/Auth/register          → Register a new user account
 //  POST /api/Auth/login             → Login and receive JWT tokens
 //  POST /api/Auth/refresh-token     → Refresh access token
+//  POST /api/Auth/logout            → Logout user and revoke token
 //  POST /api/Auth/create-admin      → Create a new admin user (Admin only)
 // ═══════════════════════════════════════════════════════════════════════════════
 export const authService = {
@@ -139,10 +138,15 @@ export const authService = {
   login: (data) =>
     api.post("/Auth/login", data),
 
-  refreshToken: (data) =>
-    api.post("/Auth/refresh-token", data),
+  refreshToken: () =>
+    performRefreshToken(),
 
-  createAdmin: (data) => api.post("/auth/create-admin", {
+  logout: () => {
+    const storedRefreshToken = localStorage.getItem("clinicflow_refreshToken");
+    return api.post("/Auth/logout", storedRefreshToken ? { refreshToken: storedRefreshToken } : {});
+  },
+
+  createAdmin: (data) => api.post("/Auth/create-admin", {
     name: data.fullName,
     email: data.email,
     password: data.password

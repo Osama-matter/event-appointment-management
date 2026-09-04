@@ -7,7 +7,7 @@ namespace ClinicBookingSystem.API.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-[Authorize] // Let application roles naturally restrict as configured for overall route
+[Authorize]
 public class VisitsController : ControllerBase
 {
     private readonly IMediator _mediator;
@@ -30,12 +30,14 @@ public class VisitsController : ControllerBase
     }
 
     [HttpPost]
+    [Authorize(Policy = "MedicalStaff")]
     public async Task<ActionResult<VisitSummaryDto>> Create(CreateVisitCommand command)
     {
         return Ok(await _mediator.Send(command));
     }
 
     [HttpPost("comprehensive")]
+    [Authorize(Policy = "DoctorOrAdmin")]
     public async Task<ActionResult<VisitDetailDto>> CreateComprehensive([FromBody] CreateComprehensiveVisitCommand command)
     {
         var result = await _mediator.Send(command);
@@ -43,6 +45,7 @@ public class VisitsController : ControllerBase
     }
 
     [HttpPut("{id}")]
+    [Authorize(Policy = "DoctorOrAdmin")]
     public async Task<ActionResult<VisitDetailDto>> UpdateComprehensive(Guid id, [FromBody] UpdateComprehensiveVisitCommand command)
     {
         if (id != command.Id) return BadRequest("ID mismatch");
@@ -51,6 +54,7 @@ public class VisitsController : ControllerBase
     }
 
     [HttpDelete("{id}")]
+    [Authorize(Policy = "DoctorOrAdmin")]
     public async Task<ActionResult> Delete(Guid id)
     {
         await _mediator.Send(new DeleteVisitCommand(id));
@@ -58,6 +62,7 @@ public class VisitsController : ControllerBase
     }
 
     [HttpPost("{id}/vitals")]
+    [Authorize(Policy = "MedicalStaff")]
     public async Task<ActionResult> AddVitals(Guid id, AddVitalsCommand command)
     {
         if (id != command.VisitId) return BadRequest("ID mismatch");
@@ -66,6 +71,7 @@ public class VisitsController : ControllerBase
     }
 
     [HttpPost("{id}/prescriptions")]
+    [Authorize(Policy = "DoctorOrAdmin")]
     public async Task<ActionResult> AddPrescription(Guid id, AddPrescriptionCommand command)
     {
         if (id != command.VisitId) return BadRequest("ID mismatch");
@@ -74,17 +80,30 @@ public class VisitsController : ControllerBase
     }
 
     [HttpPost("{id}/diagnoses")]
+    [Authorize(Policy = "DoctorOrAdmin")]
     public async Task<ActionResult> AddDiagnosis(Guid id, AddDiagnosisCommand command)
     {
         if (id != command.VisitId) return BadRequest("ID mismatch");
         await _mediator.Send(command);
         return NoContent();
     }
+
     [HttpPost("upload-image")]
+    [Authorize(Policy = "MedicalStaff")]
+    [RequestSizeLimit(20 * 1024 * 1024)]
     public async Task<ActionResult<object>> UploadImage(IFormFile file)
     {
         if (file == null || file.Length == 0) return BadRequest("No file uploaded");
+        if (file.Length > 20 * 1024 * 1024) return BadRequest("File size exceeds 20MB limit.");
+
         var url = await _mediator.Send(new UploadVisitImageCommand(file.OpenReadStream(), file.FileName));
         return Ok(new { url });
+    }
+
+    [HttpGet("files/{id}")]
+    public async Task<IActionResult> GetFile(string id, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new GetVisitFileQuery(id), ct);
+        return File(result.Stream, result.ContentType, result.FileName);
     }
 }

@@ -1,4 +1,6 @@
+using ClinicBookingSystem.Application.Interfaces;
 using ClinicBookingSystem.Domain.Entities;
+using ClinicBookingSystem.Domain.Exceptions;
 using ClinicBookingSystem.Domain.Interfaces;
 using MediatR;
 
@@ -16,14 +18,18 @@ public record CreateTenantCommand(
 public class CreateTenantCommandHandler : IRequestHandler<CreateTenantCommand, TenantDto>
 {
     private readonly IUnitOfWork _uow;
+    private readonly ICurrentUserService _currentUser;
 
-    public CreateTenantCommandHandler(IUnitOfWork uow)
+    public CreateTenantCommandHandler(IUnitOfWork uow, ICurrentUserService currentUser)
     {
         _uow = uow;
+        _currentUser = currentUser;
     }
 
     public async Task<TenantDto> Handle(CreateTenantCommand request, CancellationToken cancellationToken)
     {
+        if (_currentUser.Role != "SuperAdmin")
+            throw new UnauthorizedActionException("Only SuperAdmin can create a tenant.");
         var tenant = new Tenant
         {
             Name = request.Name,

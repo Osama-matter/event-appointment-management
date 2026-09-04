@@ -88,6 +88,7 @@ const Sidebar = ({ isOpen, onClose }) => {
 
   const getRoleBadge = () => {
     if (isAdmin) return { label: lang === "ar" ? "مدير" : "Admin", color: "bg-purple-500/10 text-purple-400 border-purple-500/20" };
+    if (isReceptionist) return { label: lang === "ar" ? "موظف استقبال" : "Receptionist", color: "bg-amber-500/10 text-amber-400 border-amber-500/20" };
     if (isDoctor) return { label: lang === "ar" ? "طبيب" : "Doctor", color: "bg-blue-500/10 text-blue-400 border-blue-500/20" };
     return { label: lang === "ar" ? "مريض" : "Patient", color: "bg-green-500/10 text-green-400 border-green-500/20" };
   };

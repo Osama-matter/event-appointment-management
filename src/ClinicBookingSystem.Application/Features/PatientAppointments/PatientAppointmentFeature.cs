@@ -159,14 +159,25 @@ public class BookAppointmentCommandHandler : IRequestHandler<BookAppointmentComm
         };
 
         await _uow.Appointments.AddAsync(patientAppointment, cancellationToken);
-        await _uow.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _uow.SaveChangesAsync(cancellationToken);
+        }
+        catch (SchedulingConflictException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not DomainException)
+        {
+            throw new SchedulingConflictException("This time slot has just been booked by another user. Please choose a different slot.", ex);
+        }
 
         // ── Notifications ─────────────────────────────────
         var patientName = _currentUser.Email ?? "Patient";
         var notificationMessage = $"New Appointment: {patientName} with Dr. {doctor.Name} on {request.SlotDateTime:MMM dd, HH:mm}";
 
         // 1. Notify Doctor
-        _uow.Notifications.AddAsync(new Notification
+        await _uow.Notifications.AddAsync(new Notification
         {
             UserId = doctor.UserId,
             Message = notificationMessage,
@@ -177,7 +188,7 @@ public class BookAppointmentCommandHandler : IRequestHandler<BookAppointmentComm
         var admins = await _uow.Users.GetAllAsync(u => u.Role == UserRole.Admin, cancellationToken);
         foreach (var admin in admins)
         {
-            _uow.Notifications.AddAsync(new Notification
+            await _uow.Notifications.AddAsync(new Notification
             {
                 UserId = admin.Id,
                 Message = notificationMessage,
@@ -291,14 +302,25 @@ public class PublicBookAppointmentCommandHandler : IRequestHandler<PublicBookApp
         };
 
         await _uow.Appointments.AddAsync(patientAppointment, cancellationToken);
-        await _uow.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _uow.SaveChangesAsync(cancellationToken);
+        }
+        catch (SchedulingConflictException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not DomainException)
+        {
+            throw new SchedulingConflictException("This time slot has just been booked by another user. Please choose a different slot.", ex);
+        }
 
         // ── Notifications ─────────────────────────────────
         var patientDispName = request.PatientName ?? "Guest";
         var notificationMessage = $"New Public Booking: {patientDispName} with Dr. {doctor.Name} on {request.SlotDateTime:MMM dd, HH:mm} (Ref: {bookingRef})";
 
         // 1. Notify Doctor (In-App)
-        _uow.Notifications.AddAsync(new Notification
+        await _uow.Notifications.AddAsync(new Notification
         {
             UserId = doctor.UserId,
             Message = notificationMessage,
@@ -309,7 +331,7 @@ public class PublicBookAppointmentCommandHandler : IRequestHandler<PublicBookApp
         var admins = await _uow.Users.GetAllAsync(u => u.Role == UserRole.Admin, cancellationToken);
         foreach (var admin in admins)
         {
-            _uow.Notifications.AddAsync(new Notification
+            await _uow.Notifications.AddAsync(new Notification
             {
                 UserId = admin.Id,
                 Message = notificationMessage,
@@ -431,13 +453,24 @@ public class PublicRescheduleAppointmentCommandHandler : IRequestHandler<PublicR
         appointment.UpdatedAt = DateTime.UtcNow;
 
         await _uow.Appointments.UpdateAsync(appointment, cancellationToken);
-        await _uow.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _uow.SaveChangesAsync(cancellationToken);
+        }
+        catch (SchedulingConflictException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not DomainException)
+        {
+            throw new SchedulingConflictException("The selected time slot is no longer available. Please choose a different slot.", ex);
+        }
 
         // ── Notifications ─────────────────────────────────
         var notificationMessage = $"Appointment Rescheduled: Patient {appointment.PatientName ?? appointment.User?.Name} moved from {oldSlot:MMM dd, HH:mm} to {appointment.SlotDateTime:MMM dd, HH:mm} (Ref: {appointment.BookingReference})";
 
         // 1. Notify Doctor (In-App)
-        _uow.Notifications.AddAsync(new Notification
+        await _uow.Notifications.AddAsync(new Notification
         {
             UserId = appointment.Doctor.UserId,
             Message = notificationMessage,
@@ -508,26 +541,31 @@ public class LookupAppointmentByReferenceQueryHandler : IRequestHandler<LookupAp
 public class SearchPublicAppointmentsQueryHandler : IRequestHandler<SearchPublicAppointmentsQuery, IEnumerable<PublicAppointmentSearchDto>>
 {
     private readonly IUnitOfWork _uow;
+    private readonly ITenantProvider _tenantProvider;
 
-    public SearchPublicAppointmentsQueryHandler(IUnitOfWork uow) => _uow = uow;
+    public SearchPublicAppointmentsQueryHandler(IUnitOfWork uow, ITenantProvider tenantProvider)
+    {
+        _uow = uow;
+        _tenantProvider = tenantProvider;
+    }
 
     public async Task<IEnumerable<PublicAppointmentSearchDto>> Handle(SearchPublicAppointmentsQuery request, CancellationToken cancellationToken)
     {
-        var hasName = !string.IsNullOrWhiteSpace(request.Name);
-        var hasPhone = !string.IsNullOrWhiteSpace(request.Phone);
+        if (!_tenantProvider.TenantId.HasValue || _tenantProvider.TenantId.Value == Guid.Empty)
+            throw new DomainException("Tenant identifier is required for appointment search.");
 
-        if (!hasName && !hasPhone)
-            throw new DomainException("Please provide a patient name or phone number.");
+        var phone = request.Phone?.Trim();
+        if (string.IsNullOrWhiteSpace(phone))
+            throw new DomainException("Phone number is required for booking lookup.");
 
         var normalizedName = request.Name?.Trim().ToLowerInvariant();
-        var normalizedPhone = request.Phone?.Trim();
 
         var appointments = await _uow.Appointments.GetAllAsync(
             a =>
-                (!hasPhone || a.PatientPhone == normalizedPhone || a.User!.PhoneNumber == normalizedPhone) &&
-                (!hasName ||
-                    (a.PatientName != null && a.PatientName.ToLower().Contains(normalizedName!)) ||
-                    (a.User != null && a.User.Name.ToLower().Contains(normalizedName!))),
+                (a.PatientPhone == phone || a.User!.PhoneNumber == phone) &&
+                (string.IsNullOrEmpty(normalizedName) ||
+                    (a.PatientName != null && a.PatientName.ToLower().Contains(normalizedName)) ||
+                    (a.User != null && a.User.Name.ToLower().Contains(normalizedName))),
             cancellationToken,
             a => a.Doctor,
             a => a.User);
@@ -568,36 +606,104 @@ public class UpdateAppointmentStatusCommandHandler : IRequestHandler<UpdateAppoi
         var patientAppointment = await _uow.Appointments.GetByIdAsync(request.AppointmentId, cancellationToken)
             ?? throw new NotFoundException(nameof(PatientAppointment), request.AppointmentId);
 
-        var isAdmin = _currentUser.Role == "Admin" || _currentUser.Role == "2";
+        var currentUserId = _currentUser.UserId;
+        var role = GetUserRole(_currentUser.Role);
 
-        if (request.NewStatus.HasValue)
+        var isAdminOrSuperAdmin = role == UserRole.Admin || role == UserRole.SuperAdmin;
+        var isReceptionist = role == UserRole.Receptionist;
+        var isDoctor = role == UserRole.Doctor;
+        var isClinicDeskStaff = isAdminOrSuperAdmin || isReceptionist;
+        var isPatientOrUser = role == UserRole.User || role == UserRole.Patient || role == UserRole.Guest || role == null;
+
+        // Check Doctor assignment (Doctor can only manage their own appointments)
+        bool isAssignedDoctor = false;
+        if (isDoctor && currentUserId.HasValue)
         {
-            // Validate transition
-            bool valid = (patientAppointment.Status, request.NewStatus.Value) switch
+            var doctors = await _uow.Doctors.GetAllAsync(d => d.UserId == currentUserId.Value, cancellationToken);
+            var doctor = doctors.FirstOrDefault();
+            if (doctor != null && doctor.Id == patientAppointment.DoctorId)
             {
-                (AppointmentStatus.Pending, AppointmentStatus.Confirmed) => true,
-                (AppointmentStatus.Pending, AppointmentStatus.Cancelled) => true,
-                (AppointmentStatus.Confirmed, AppointmentStatus.Cancelled) => true,
-                (AppointmentStatus.Confirmed, AppointmentStatus.Completed) => true,
-                (AppointmentStatus.Rescheduled, AppointmentStatus.Confirmed) => true,
-                (AppointmentStatus.Rescheduled, AppointmentStatus.Cancelled) => true,
-                _ => isAdmin
-            };
-
-            if (!valid)
-                throw new InvalidStatusTransitionException(patientAppointment.Status.ToString(), request.NewStatus.ToString());
-
-            patientAppointment.Status = request.NewStatus.Value;
-            
-            if (request.NewStatus == AppointmentStatus.Confirmed)
-                patientAppointment.ConfirmedAt = DateTime.UtcNow;
-            if (request.NewStatus == AppointmentStatus.Cancelled)
-                patientAppointment.CancelledAt = DateTime.UtcNow;
+                isAssignedDoctor = true;
+            }
         }
 
-        if (request.IsPaid.HasValue)
+        var isOwner = currentUserId.HasValue && patientAppointment.UserId == currentUserId.Value;
+
+        // 0. Base authorization check: must be clinic desk staff, assigned doctor, or the owning patient
+        if (!isClinicDeskStaff && !isAssignedDoctor && !isOwner)
         {
-            patientAppointment.IsPaid = request.IsPaid.Value;
+            throw new UnauthorizedActionException("You are not authorized to modify this appointment.");
+        }
+
+        // 1. Payment status check (IsPaid)
+        // If caller is NOT clinic desk staff AND NOT the assigned doctor:
+        // Patients / regular users cannot modify IsPaid.
+        // If request.IsPaid has value and differs from current appointment IsPaid -> Reject with 403.
+        if (!isClinicDeskStaff && !isAssignedDoctor)
+        {
+            if (request.IsPaid.HasValue && request.IsPaid.Value != patientAppointment.IsPaid)
+            {
+                throw new UnauthorizedActionException("Only authorized clinic staff can modify appointment payment status.");
+            }
+        }
+        else
+        {
+            // Staff / assigned doctor can update payment status if provided
+            if (request.IsPaid.HasValue)
+            {
+                patientAppointment.IsPaid = request.IsPaid.Value;
+            }
+        }
+
+        // 2. Status transition check (Closed Whitelist State Machine)
+        if (request.NewStatus.HasValue && request.NewStatus.Value != patientAppointment.Status)
+        {
+            var newStatus = request.NewStatus.Value;
+
+            if (isPatientOrUser && !isClinicDeskStaff && !isAssignedDoctor)
+            {
+                // Patient role: CAN ONLY CANCEL their own pending, confirmed, or rescheduled appointment
+                if (newStatus != AppointmentStatus.Cancelled)
+                {
+                    throw new UnauthorizedActionException("Patients are only permitted to cancel their appointments.");
+                }
+
+                if (patientAppointment.Status != AppointmentStatus.Pending &&
+                    patientAppointment.Status != AppointmentStatus.Confirmed &&
+                    patientAppointment.Status != AppointmentStatus.Rescheduled)
+                {
+                    throw new InvalidStatusTransitionException(patientAppointment.Status.ToString(), newStatus.ToString());
+                }
+            }
+            else
+            {
+                // Staff / Doctor closed whitelist transition matrix
+                bool isValidTransition = (patientAppointment.Status, newStatus) switch
+                {
+                    (AppointmentStatus.Pending, AppointmentStatus.Confirmed) => true,
+                    (AppointmentStatus.Pending, AppointmentStatus.Cancelled) => true,
+                    (AppointmentStatus.Pending, AppointmentStatus.Rescheduled) => true,
+                    (AppointmentStatus.Confirmed, AppointmentStatus.Completed) => true,
+                    (AppointmentStatus.Confirmed, AppointmentStatus.Cancelled) => true,
+                    (AppointmentStatus.Confirmed, AppointmentStatus.NoShow) => true,
+                    (AppointmentStatus.Confirmed, AppointmentStatus.Rescheduled) => true,
+                    (AppointmentStatus.Rescheduled, AppointmentStatus.Confirmed) => true,
+                    (AppointmentStatus.Rescheduled, AppointmentStatus.Cancelled) => true,
+                    (AppointmentStatus.NoShow, AppointmentStatus.Cancelled) => true,
+                    _ => false
+                };
+
+                if (!isValidTransition)
+                {
+                    throw new InvalidStatusTransitionException(patientAppointment.Status.ToString(), newStatus.ToString());
+                }
+            }
+
+            patientAppointment.Status = newStatus;
+            if (newStatus == AppointmentStatus.Confirmed)
+                patientAppointment.ConfirmedAt = DateTime.UtcNow;
+            if (newStatus == AppointmentStatus.Cancelled)
+                patientAppointment.CancelledAt = DateTime.UtcNow;
         }
 
         patientAppointment.UpdatedAt = DateTime.UtcNow;
@@ -618,6 +724,14 @@ public class UpdateAppointmentStatusCommandHandler : IRequestHandler<UpdateAppoi
 
         return Unit.Value;
     }
+
+    private static UserRole? GetUserRole(string? roleStr)
+    {
+        if (string.IsNullOrWhiteSpace(roleStr)) return null;
+        if (Enum.TryParse<UserRole>(roleStr, true, out var roleEnum)) return roleEnum;
+        if (int.TryParse(roleStr, out var intVal) && Enum.IsDefined(typeof(UserRole), intVal)) return (UserRole)intVal;
+        return null;
+    }
 }
 
 public class CancelAppointmentCommandHandler : IRequestHandler<CancelAppointmentCommand, Unit>
@@ -636,11 +750,32 @@ public class CancelAppointmentCommandHandler : IRequestHandler<CancelAppointment
         var patientAppointment = await _uow.Appointments.GetByIdAsync(request.AppointmentId, cancellationToken)
             ?? throw new NotFoundException(nameof(PatientAppointment), request.AppointmentId);
 
-        var isAdmin = _currentUser.Role == "Admin" || _currentUser.Role == "2";
-        var isOwner = patientAppointment.UserId == _currentUser.UserId;
+        var currentUserId = _currentUser.UserId;
+        var role = GetUserRole(_currentUser.Role);
 
-        if (!isAdmin && !isOwner)
-            throw new UnauthorizedActionException();
+        var isClinicDeskStaff = role == UserRole.Admin || role == UserRole.SuperAdmin || role == UserRole.Receptionist;
+        
+        bool isAssignedDoctor = false;
+        if (role == UserRole.Doctor && currentUserId.HasValue)
+        {
+            var doctors = await _uow.Doctors.GetAllAsync(d => d.UserId == currentUserId.Value, cancellationToken);
+            var doctor = doctors.FirstOrDefault();
+            if (doctor != null && doctor.Id == patientAppointment.DoctorId)
+            {
+                isAssignedDoctor = true;
+            }
+        }
+
+        var isOwner = currentUserId.HasValue && patientAppointment.UserId == currentUserId.Value;
+
+        if (!isClinicDeskStaff && !isAssignedDoctor && !isOwner)
+            throw new UnauthorizedActionException("You are not authorized to cancel this appointment.");
+
+        if (patientAppointment.Status == AppointmentStatus.Cancelled)
+            throw new DomainException("This appointment is already cancelled.");
+
+        if (patientAppointment.Status == AppointmentStatus.Completed)
+            throw new DomainException("Completed appointments cannot be cancelled.");
 
         patientAppointment.Status = AppointmentStatus.Cancelled;
         patientAppointment.CancelledAt = DateTime.UtcNow;
@@ -650,6 +785,14 @@ public class CancelAppointmentCommandHandler : IRequestHandler<CancelAppointment
         await _uow.SaveChangesAsync(cancellationToken);
 
         return Unit.Value;
+    }
+
+    private static UserRole? GetUserRole(string? roleStr)
+    {
+        if (string.IsNullOrWhiteSpace(roleStr)) return null;
+        if (Enum.TryParse<UserRole>(roleStr, true, out var roleEnum)) return roleEnum;
+        if (int.TryParse(roleStr, out var intVal) && Enum.IsDefined(typeof(UserRole), intVal)) return (UserRole)intVal;
+        return null;
     }
 }
 

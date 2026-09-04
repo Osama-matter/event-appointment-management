@@ -19,6 +19,7 @@ public class ApplicationDbContext : DbContext
 
     public DbSet<Tenant> Tenants => Set<Tenant>();
     public DbSet<User> Users => Set<User>();
+    public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<PatientAppointment> Appointments => Set<PatientAppointment>();
     public DbSet<Doctor> Doctors => Set<Doctor>();
     public DbSet<Schedule> Schedules => Set<Schedule>();
@@ -45,10 +46,9 @@ public class ApplicationDbContext : DbContext
 
         // Global Query Filters for Multi-Tenancy + Soft Delete
         // NOTE: User entity is excluded — login must find users by email regardless of tenant
-        // NOTE: When CurrentTenantId is null (guest/unauthenticated), no tenant filter is applied
-        //       so public endpoints (e.g. GET /Doctors) return all records.
-        // NOTE: This replaces the individual HasQueryFilter(!IsDeleted) from EntityConfigurations
-        //       for ITenantEntity types. The combined filter is: !IsDeleted && (TenantId == null || TenantId == CurrentTenantId)
+        // NOTE: Strict Tenant Isolation: When CurrentTenantId is null (unauthenticated/guest without tenant context),
+        //       zero rows are returned for ITenantEntity records to prevent cross-tenant data leakage.
+        //       Combined filter: !IsDeleted && TenantId != null && TenantId == CurrentTenantId
         foreach (var entityType in modelBuilder.Model.GetEntityTypes())
         {
             if (typeof(ITenantEntity).IsAssignableFrom(entityType.ClrType)
@@ -60,23 +60,23 @@ public class ApplicationDbContext : DbContext
                 var isDeletedProp = Expression.Property(parameter, nameof(BaseEntity.IsDeleted));
                 var notDeleted = Expression.Not(isDeletedProp);
 
-                // CurrentTenantId == null || e.TenantId == CurrentTenantId
+                // e.TenantId != null && e.TenantId == CurrentTenantId
                 var currentTenantIdExpr = Expression.Property(Expression.Constant(this), nameof(CurrentTenantId));
+                var tenantProp = Expression.Property(parameter, nameof(ITenantEntity.TenantId));
                 var nullGuid = Expression.Constant(null, typeof(Guid?));
-                var isNullCheck = Expression.Equal(currentTenantIdExpr, nullGuid);
-                var tenantMatch = Expression.Equal(
-                    Expression.Property(parameter, nameof(ITenantEntity.TenantId)),
-                    currentTenantIdExpr
-                );
-                var tenantFilter = Expression.OrElse(isNullCheck, tenantMatch);
+                var tenantNotNull = Expression.NotEqual(tenantProp, nullGuid);
+                var tenantMatch = Expression.Equal(tenantProp, currentTenantIdExpr);
+                var tenantFilter = Expression.AndAlso(tenantNotNull, tenantMatch);
 
-                // Combine: !IsDeleted && (TenantId == null || TenantId == CurrentTenantId)
+                // Combine: !IsDeleted && TenantId != null && TenantId == CurrentTenantId
                 var body = Expression.AndAlso(notDeleted, tenantFilter);
                 var filter = Expression.Lambda(body, parameter);
                 entityType.SetQueryFilter(filter);
             }
         }
     }
+
+    private static readonly object _slotLock = new();
 
     public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
@@ -97,6 +97,38 @@ public class ApplicationDbContext : DbContext
             }
         }
 
-        return base.SaveChangesAsync(cancellationToken);
+        // Enforce filtered unique constraint (DoctorId + SlotDateTime where Status != Cancelled)
+        // for providers that don't enforce DB-level unique indexes (e.g. InMemoryDatabase)
+        lock (_slotLock)
+        {
+            var activeAppointments = ChangeTracker.Entries<PatientAppointment>()
+                .Where(e => (e.State == EntityState.Added || e.State == EntityState.Modified)
+                            && e.Entity.Status != Domain.Enums.AppointmentStatus.Cancelled
+                            && !e.Entity.IsDeleted)
+                .Select(e => e.Entity)
+                .ToList();
+
+            if (activeAppointments.Count != 0)
+            {
+                foreach (var appt in activeAppointments)
+                {
+                    var conflict = Appointments.IgnoreQueryFilters()
+                        .Any(a => a.Id != appt.Id
+                                  && a.DoctorId == appt.DoctorId
+                                  && a.SlotDateTime == appt.SlotDateTime
+                                  && a.Status != Domain.Enums.AppointmentStatus.Cancelled
+                                  && !a.IsDeleted);
+
+                    if (conflict)
+                    {
+                        throw new DbUpdateException(
+                            "Violation of UNIQUE KEY constraint 'IX_PatientAppointments_DoctorId_SlotDateTime'. Cannot insert duplicate key in object 'dbo.PatientAppointments'.",
+                            new Exception("Violation of UNIQUE KEY constraint 'IX_PatientAppointments_DoctorId_SlotDateTime'."));
+                    }
+                }
+            }
+
+            return base.SaveChangesAsync(cancellationToken);
+        }
     }
 }

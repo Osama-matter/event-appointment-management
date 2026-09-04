@@ -1,5 +1,6 @@
 using ClinicBookingSystem.Application.Features.Tenants;
 using MediatR;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace ClinicBookingSystem.API.Controllers;
@@ -22,14 +23,16 @@ public class TenantsController : ControllerBase
         return Ok(await _mediator.Send(new GetTenantsQuery()));
     }
 
-    /// <summary>Create a new clinic (Admin only)</summary>
+    /// <summary>Create a new clinic (SuperAdmin only)</summary>
+    [Authorize(Roles = "SuperAdmin")]
     [HttpPost]
     public async Task<ActionResult<TenantDto>> Create(CreateTenantCommand command)
     {
         return Ok(await _mediator.Send(command));
     }
 
-    /// <summary>Update a clinic (Admin only)</summary>
+    /// <summary>Update a clinic (SuperAdmin only)</summary>
+    [Authorize(Roles = "SuperAdmin")]
     [HttpPut("{id}")]
     public async Task<ActionResult<TenantDto>> Update(Guid id, UpdateTenantCommand command)
     {
@@ -37,7 +40,8 @@ public class TenantsController : ControllerBase
         return Ok(await _mediator.Send(command));
     }
 
-    /// <summary>Delete a clinic (Admin only)</summary>
+    /// <summary>Delete a clinic (SuperAdmin only)</summary>
+    [Authorize(Roles = "SuperAdmin")]
     [HttpDelete("{id}")]
     public async Task<ActionResult> Delete(Guid id)
     {

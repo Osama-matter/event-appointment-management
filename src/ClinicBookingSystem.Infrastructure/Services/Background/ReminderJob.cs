@@ -29,9 +29,10 @@ public class ReminderJob
 
         // ── Appointment-based reminders (doctor appointments) ──
         var upcomingAppointments = await _context.Appointments
+            .IgnoreQueryFilters()
             .Include(a => a.User)
             .Include(a => a.Doctor)
-            .Where(a => (a.Status == AppointmentStatus.Confirmed || a.Status == AppointmentStatus.Pending)
+            .Where(a => !a.IsDeleted && (a.Status == AppointmentStatus.Confirmed || a.Status == AppointmentStatus.Pending)
                 && a.SlotDateTime >= now && a.SlotDateTime <= in24h)
             .ToListAsync();
 
@@ -48,8 +49,9 @@ public class ReminderJob
             var typeKey = send1h ? "1h" : "24h";
             var referenceKey = $"appt-reminder-{typeKey}-{appt.Id}";
             
-            var alreadySent = await _context.Notifications.AnyAsync(n =>
-                n.Message.Contains(referenceKey));
+            var alreadySent = await _context.Notifications
+                .IgnoreQueryFilters()
+                .AnyAsync(n => !n.IsDeleted && n.Message.Contains(referenceKey));
 
             if (alreadySent) continue;
 
@@ -63,15 +65,13 @@ public class ReminderJob
                 // Record notification to prevent duplicate
                 var notification = new Domain.Entities.Notification
                 {
-                    UserId = appt.UserId ?? Guid.Empty, // Use Empty if guest, but we mostly track via Message content for reminders
+                    TenantId = appt.TenantId,
+                    UserId = appt.UserId,
+                    GuestEmail = appt.UserId == null ? email : null,
                     Message = $"{referenceKey}: {title} - Ref: {appt.BookingReference}",
                     Type = NotificationType.Email
                 };
 
-                // For guest users, we still want to record the notification to prevent duplicates
-                // Note: The Domain Entity might require a valid UserId if not nullable.
-                // Let's check SupportEntities.cs again.
-                
                 _context.Notifications.Add(notification);
 
                 _logger.LogInformation("Appointment reminder ({Type}) sent to {Email} for appointment {AppointmentId}",

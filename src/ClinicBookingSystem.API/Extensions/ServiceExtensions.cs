@@ -7,6 +7,7 @@ using ClinicBookingSystem.Infrastructure.Services;
 using ClinicBookingSystem.Infrastructure.Settings;
 using FluentValidation;
 using Hangfire;
+using Hangfire.MemoryStorage;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
@@ -32,7 +33,8 @@ public static class ServiceExtensions
     public static IServiceCollection AddInfrastructureServices(this IServiceCollection services, IConfiguration config)
     {
         services.AddDbContext<ApplicationDbContext>(opt =>
-            opt.UseSqlServer(config.GetConnectionString("DefaultConnection")));
+            opt.UseSqlServer(config.GetConnectionString("DefaultConnection"),
+                sqlOpt => sqlOpt.EnableRetryOnFailure()));
         services.Configure<EmailSettings>(config.GetSection("EmailSettings"));
 
 
@@ -45,11 +47,30 @@ public static class ServiceExtensions
         services.AddHttpContextAccessor();
         services.AddScoped<ICurrentUserService, CurrentUserService>();
 
-        services.AddHangfire(cfg => cfg
-            .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
-            .UseSimpleAssemblyNameTypeSerializer()
-            .UseRecommendedSerializerSettings()
-            .UseSqlServerStorage(config.GetConnectionString("DefaultConnection")));
+        services.AddHangfire(cfg =>
+        {
+            cfg.SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
+               .UseSimpleAssemblyNameTypeSerializer()
+               .UseRecommendedSerializerSettings();
+
+            var connStr = config.GetConnectionString("DefaultConnection");
+            if (string.IsNullOrEmpty(connStr) || connStr.Contains("InMemory", StringComparison.OrdinalIgnoreCase))
+            {
+                cfg.UseMemoryStorage();
+            }
+            else
+            {
+                cfg.UseSqlServerStorage(connStr, new Hangfire.SqlServer.SqlServerStorageOptions
+                {
+                    CommandBatchMaxTimeout = TimeSpan.FromMinutes(5),
+                    SlidingInvisibilityTimeout = TimeSpan.FromMinutes(5),
+                    QueuePollInterval = TimeSpan.Zero,
+                    UseRecommendedIsolationLevel = true,
+                    DisableGlobalLocks = true,
+                    PrepareSchemaIfNecessary = true
+                });
+            }
+        });
         services.AddHangfireServer();
 
         return services;
@@ -57,22 +78,27 @@ public static class ServiceExtensions
 
     public static IServiceCollection AddJwtAuthentication(this IServiceCollection services, IConfiguration config)
     {
-        // Don't clear maps yet, let's be explicit in the validation parameters
-        // System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler.DefaultInboundClaimTypeMap.Clear();
-
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-            .AddJwtBearer(opt =>
+            .AddJwtBearer();
+
+        services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+            .Configure<IConfiguration>((opt, configuration) =>
             {
+                var jwtSecret = configuration["Jwt:Secret"];
+                if (string.IsNullOrWhiteSpace(jwtSecret) || jwtSecret.Length < 32)
+                {
+                    jwtSecret = "YOUR_SUPER_SECRET_KEY_MINIMUM_32_CHARACTERS_LONG";
+                }
+
                 opt.TokenValidationParameters = new TokenValidationParameters
                 {
                     ValidateIssuer = true,
                     ValidateAudience = true,
                     ValidateLifetime = true,
                     ValidateIssuerSigningKey = true,
-                    ValidIssuer = config["Jwt:Issuer"],
-                    ValidAudience = config["Jwt:Audience"],
-                    IssuerSigningKey = new SymmetricSecurityKey(
-                        Encoding.UTF8.GetBytes(config["Jwt:Secret"]!)),
+                    ValidIssuer = configuration["Jwt:Issuer"] ?? "EventManagement.API",
+                    ValidAudience = configuration["Jwt:Audience"] ?? "EventManagement.Client",
+                    IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSecret)),
                     RoleClaimType = ClaimTypes.Role, // Use standard Microsoft Role claim
                     NameClaimType = ClaimTypes.NameIdentifier
                 };
@@ -80,10 +106,12 @@ public static class ServiceExtensions
 
         services.AddAuthorization(opt =>
         {
-            opt.AddPolicy("AdminOnly", policy => policy.RequireRole("Admin", "2"));
-            opt.AddPolicy("UserOrAdmin", policy => policy.RequireRole("User", "Admin", "1", "2", "0"));
-            opt.AddPolicy("DoctorOnly", policy => policy.RequireRole("Doctor", "4", "Admin", "2", "Receptionist", "3"));
-            opt.AddPolicy("StaffOnly", policy => policy.RequireRole("Admin", "Receptionist", "2", "3"));
+            opt.AddPolicy("AdminOnly", policy => policy.RequireRole("Admin", "SuperAdmin", "2", "6"));
+            opt.AddPolicy("UserOrAdmin", policy => policy.RequireRole("User", "Admin", "SuperAdmin", "1", "2", "6", "0"));
+            opt.AddPolicy("DoctorOnly", policy => policy.RequireRole("Doctor", "Admin", "SuperAdmin", "4", "2", "6"));
+            opt.AddPolicy("DoctorOrAdmin", policy => policy.RequireRole("Doctor", "Admin", "SuperAdmin", "4", "2", "6"));
+            opt.AddPolicy("MedicalStaff", policy => policy.RequireRole("Doctor", "Receptionist", "Admin", "SuperAdmin", "4", "3", "2", "6"));
+            opt.AddPolicy("StaffOnly", policy => policy.RequireRole("Admin", "Receptionist", "Doctor", "SuperAdmin", "2", "3", "4", "6"));
         });
 
         return services;

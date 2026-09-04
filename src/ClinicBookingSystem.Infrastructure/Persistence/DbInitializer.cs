@@ -54,6 +54,80 @@ public static class DbInitializer
 
         await context.SaveChangesAsync();
         await SeedDrugsAsync(context);
+        await MigrateLegacyMedicalFilesAsync(context);
+    }
+
+    public static async Task MigrateLegacyMedicalFilesAsync(ApplicationDbContext context, string? contentRootPath = null, string? webRootPath = null)
+    {
+        try
+        {
+            var contentRoot = contentRootPath ?? AppContext.BaseDirectory;
+            var webRoot = webRootPath ?? Path.Combine(contentRoot, "wwwroot");
+
+            var legacyVisitsPath = Path.Combine(webRoot, "uploads", "visits");
+            var secureStoragePath = Path.Combine(contentRoot, "Storage", "uploads", "visits");
+
+            // 1. Move physical files from wwwroot/uploads/visits to Storage/uploads/visits
+            if (Directory.Exists(legacyVisitsPath))
+            {
+                if (!Directory.Exists(secureStoragePath))
+                {
+                    Directory.CreateDirectory(secureStoragePath);
+                }
+
+                foreach (var legacyFile in Directory.GetFiles(legacyVisitsPath))
+                {
+                    var fileName = Path.GetFileName(legacyFile);
+                    var destFile = Path.Combine(secureStoragePath, fileName);
+                    if (!File.Exists(destFile))
+                    {
+                        File.Move(legacyFile, destFile);
+                    }
+                    else
+                    {
+                        File.Delete(legacyFile);
+                    }
+                }
+
+                try
+                {
+                    Directory.Delete(legacyVisitsPath, true);
+                }
+                catch { /* best effort */ }
+            }
+
+            // 2. Migrate Database URLs from /uploads/visits/... to /api/Visits/files/...
+            var legacyImagingOrders = await context.ImagingOrders
+                .IgnoreQueryFilters()
+                .Where(i => i.ImageUrl != null && (i.ImageUrl.StartsWith("/uploads/visits/") || i.ImageUrl.StartsWith("uploads/visits/")))
+                .ToListAsync();
+
+            foreach (var img in legacyImagingOrders)
+            {
+                var fileName = Path.GetFileName(img.ImageUrl!);
+                img.ImageUrl = $"/api/Visits/files/{fileName}";
+            }
+
+            var legacyResults = await context.Results
+                .IgnoreQueryFilters()
+                .Where(r => r.ImageUrl != null && (r.ImageUrl.StartsWith("/uploads/visits/") || r.ImageUrl.StartsWith("uploads/visits/")))
+                .ToListAsync();
+
+            foreach (var res in legacyResults)
+            {
+                var fileName = Path.GetFileName(res.ImageUrl!);
+                res.ImageUrl = $"/api/Visits/files/{fileName}";
+            }
+
+            if (legacyImagingOrders.Any() || legacyResults.Any())
+            {
+                await context.SaveChangesAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[Migration] Note during legacy medical file migration: {ex.Message}");
+        }
     }
 
     public static async Task SeedDrugsAsync(ApplicationDbContext context)
