@@ -89,13 +89,13 @@ public class BookAppointmentCommandHandler : IRequestHandler<BookAppointmentComm
 {
     private readonly IUnitOfWork _uow;
     private readonly ICurrentUserService _currentUser;
-    private readonly IEmailService _emailService;
+    private readonly IBackgroundEmailService _backgroundEmailService;
 
-    public BookAppointmentCommandHandler(IUnitOfWork uow, ICurrentUserService currentUser, IEmailService emailService)
+    public BookAppointmentCommandHandler(IUnitOfWork uow, ICurrentUserService currentUser, IBackgroundEmailService backgroundEmailService)
     {
         _uow = uow;
         _currentUser = currentUser;
-        _emailService = emailService;
+        _backgroundEmailService = backgroundEmailService;
     }
 
     public async Task<AppointmentDto> Handle(BookAppointmentCommand request, CancellationToken cancellationToken)
@@ -196,12 +196,11 @@ public class BookAppointmentCommandHandler : IRequestHandler<BookAppointmentComm
             }, cancellationToken);
         }
 
-        // 3. Email Patient (Confirmation)
+        // 3. Email Patient (Confirmation - enqueued as background job)
         var patientEmail = _currentUser.Email;
         if (!string.IsNullOrEmpty(patientEmail))
         {
-            await _emailService.SendBookingConfirmationAsync(
-                patientEmail, $"Appointment with Dr. {doctor.Name}", request.SlotDateTime, cancellationToken);
+            _backgroundEmailService.EnqueueBookingConfirmation(patientEmail, doctor.Name, request.SlotDateTime);
         }
 
         await _uow.SaveChangesAsync(cancellationToken);
@@ -228,12 +227,12 @@ public class BookAppointmentCommandHandler : IRequestHandler<BookAppointmentComm
 public class PublicBookAppointmentCommandHandler : IRequestHandler<PublicBookAppointmentCommand, PublicAppointmentDto>
 {
     private readonly IUnitOfWork _uow;
-    private readonly IEmailService _emailService;
+    private readonly IBackgroundEmailService _backgroundEmailService;
 
-    public PublicBookAppointmentCommandHandler(IUnitOfWork uow, IEmailService emailService)
+    public PublicBookAppointmentCommandHandler(IUnitOfWork uow, IBackgroundEmailService backgroundEmailService)
     {
         _uow = uow;
-        _emailService = emailService;
+        _backgroundEmailService = backgroundEmailService;
     }
 
     public async Task<PublicAppointmentDto> Handle(PublicBookAppointmentCommand request, CancellationToken cancellationToken)
@@ -339,12 +338,11 @@ public class PublicBookAppointmentCommandHandler : IRequestHandler<PublicBookApp
             }, cancellationToken);
         }
 
-        // 3. Email Patient (Confirmation)
+        // 3. Email Patient (Confirmation - enqueued as background job)
         var patientEmail = patientAppointment.PatientEmail;
         if (!string.IsNullOrEmpty(patientEmail))
         {
-            await _emailService.SendBookingConfirmationAsync(
-                patientEmail, $"Appointment with Dr. {doctor.Name}", request.SlotDateTime, cancellationToken);
+            _backgroundEmailService.EnqueueBookingConfirmation(patientEmail, doctor.Name, request.SlotDateTime);
         }
 
         await _uow.SaveChangesAsync(cancellationToken);
@@ -400,12 +398,12 @@ public class PublicCancelAppointmentCommandHandler : IRequestHandler<PublicCance
 public class PublicRescheduleAppointmentCommandHandler : IRequestHandler<PublicRescheduleAppointmentCommand, PublicAppointmentDto>
 {
     private readonly IUnitOfWork _uow;
-    private readonly IEmailService _emailService;
+    private readonly IBackgroundEmailService _backgroundEmailService;
 
-    public PublicRescheduleAppointmentCommandHandler(IUnitOfWork uow, IEmailService emailService)
+    public PublicRescheduleAppointmentCommandHandler(IUnitOfWork uow, IBackgroundEmailService backgroundEmailService)
     {
         _uow = uow;
-        _emailService = emailService;
+        _backgroundEmailService = backgroundEmailService;
     }
 
     public async Task<PublicAppointmentDto> Handle(PublicRescheduleAppointmentCommand request, CancellationToken cancellationToken)
@@ -477,15 +475,14 @@ public class PublicRescheduleAppointmentCommandHandler : IRequestHandler<PublicR
             Type = NotificationType.InApp
         }, cancellationToken);
 
-        // 2. Notify Patient (Email)
+        // 2. Notify Patient (Email - enqueued as background job)
         var patientEmail = appointment.User?.Email ?? appointment.PatientEmail;
         if (!string.IsNullOrEmpty(patientEmail))
         {
-            await _emailService.SendAsync(
+            _backgroundEmailService.EnqueueCustomEmail(
                 patientEmail, 
                 "Appointment Rescheduled", 
-                $"<h2>Your appointment has been rescheduled</h2><p><strong>Dr. {appointment.Doctor.Name}</strong><br/>New Time: {appointment.SlotDateTime:dddd, MMMM d yyyy HH:mm}<br/>(Old Time: {oldSlot:MMM dd, HH:mm})</p>",
-                cancellationToken);
+                $"<h2>Your appointment has been rescheduled</h2><p><strong>Dr. {appointment.Doctor.Name}</strong><br/>New Time: {appointment.SlotDateTime:dddd, MMMM d yyyy HH:mm}<br/>(Old Time: {oldSlot:MMM dd, HH:mm})</p>");
         }
 
         await _uow.SaveChangesAsync(cancellationToken);
@@ -592,13 +589,13 @@ public class UpdateAppointmentStatusCommandHandler : IRequestHandler<UpdateAppoi
 {
     private readonly IUnitOfWork _uow;
     private readonly ICurrentUserService _currentUser;
-    private readonly IEmailService _emailService;
+    private readonly IBackgroundEmailService _backgroundEmailService;
 
-    public UpdateAppointmentStatusCommandHandler(IUnitOfWork uow, ICurrentUserService currentUser, IEmailService emailService)
+    public UpdateAppointmentStatusCommandHandler(IUnitOfWork uow, ICurrentUserService currentUser, IBackgroundEmailService backgroundEmailService)
     {
         _uow = uow;
         _currentUser = currentUser;
-        _emailService = emailService;
+        _backgroundEmailService = backgroundEmailService;
     }
 
     public async Task<Unit> Handle(UpdateAppointmentStatusCommand request, CancellationToken cancellationToken)
@@ -710,15 +707,15 @@ public class UpdateAppointmentStatusCommandHandler : IRequestHandler<UpdateAppoi
         await _uow.Appointments.UpdateAsync(patientAppointment, cancellationToken);
         await _uow.SaveChangesAsync(cancellationToken);
 
-        // Notify patient if completed
+        // Notify patient if completed (enqueued as background job)
         if (request.NewStatus == AppointmentStatus.Completed)
         {
             var email = patientAppointment.User?.Email ?? patientAppointment.PatientEmail;
             if (!string.IsNullOrEmpty(email))
             {
                 var doctor = await _uow.Doctors.GetByIdAsync(patientAppointment.DoctorId, cancellationToken);
-                await _emailService.SendAsync(email, "Your appointment is completed", 
-                    $"<h2>Thank you!</h2><p>Your appointment with Dr. {doctor?.Name ?? "Doctor"} on {patientAppointment.SlotDateTime:MMM dd, yyyy} is now marked as completed.</p>", cancellationToken);
+                _backgroundEmailService.EnqueueCustomEmail(email, "Your appointment is completed", 
+                    $"<h2>Thank you!</h2><p>Your appointment with Dr. {doctor?.Name ?? "Doctor"} on {patientAppointment.SlotDateTime:MMM dd, yyyy} is now marked as completed.</p>");
             }
         }
 

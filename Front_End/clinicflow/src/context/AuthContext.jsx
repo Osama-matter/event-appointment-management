@@ -1,48 +1,80 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
-import { authService, setAccessToken } from "../services/api";
+import { authService, setAccessToken, getRefreshTokenFallback, setRefreshTokenFallback } from "../services/api";
 
 const AuthContext = createContext(null);
 
 export const AuthProvider = ({ children }) => {
-  const [user, setUser] = useState(null);
+  const [user, setUser] = useState(() => {
+    try {
+      const saved = localStorage.getItem("clinicflow_user");
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
   const [loading, setLoading] = useState(true);
 
-  // Silent refresh on initial load using httpOnly cookie
+  // Silent refresh on initial load
   useEffect(() => {
+    let isMounted = true;
     const initializeAuth = async () => {
+      const savedUser = localStorage.getItem("clinicflow_user");
+      const savedRefreshToken = getRefreshTokenFallback();
+
+      // If user isn't logged in, skip calling refresh endpoint to avoid unnecessary 401
+      if (!savedUser && !savedRefreshToken) {
+        if (isMounted) setLoading(false);
+        return;
+      }
+
       try {
         const res = await authService.refreshToken();
-        const { accessToken, user: userData } = res.data;
-        setAccessToken(accessToken);
-        setUser(userData);
-        if (userData?.tenantId) {
-          localStorage.setItem("clinicflow_tenantId", userData.tenantId);
+        if (!isMounted) return;
+        const { accessToken, user: userData, refreshToken } = res.data;
+        if (accessToken) setAccessToken(accessToken);
+        if (refreshToken) setRefreshTokenFallback(refreshToken);
+        if (userData) {
+          setUser(userData);
+          localStorage.setItem("clinicflow_user", JSON.stringify(userData));
+          if (userData.tenantId) {
+            localStorage.setItem("clinicflow_tenantId", userData.tenantId);
+          }
         }
       } catch (err) {
+        if (!isMounted) return;
         setAccessToken(null);
+        setRefreshTokenFallback(null);
+        localStorage.removeItem("clinicflow_user");
+        localStorage.removeItem("clinicflow_tenantId");
         setUser(null);
       } finally {
-        setLoading(false);
+        if (isMounted) {
+          setLoading(false);
+        }
       }
     };
 
     initializeAuth();
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   // POST /api/Auth/login → AuthResponseDto: { accessToken, expiresAt, user: UserDto, refreshToken }
   const login = async (email, password) => {
     const res = await authService.login({ email, password });
-    const { accessToken, refreshToken, user: userData } = res.data;
-    setAccessToken(accessToken);
-    if (refreshToken) {
-      localStorage.setItem("clinicflow_refreshToken", refreshToken);
+    const { accessToken, user: userData, refreshToken } = res.data;
+    if (accessToken) setAccessToken(accessToken);
+    if (refreshToken) setRefreshTokenFallback(refreshToken);
+    if (userData) {
+      setUser(userData);
+      localStorage.setItem("clinicflow_user", JSON.stringify(userData));
+      if (userData.tenantId) {
+        localStorage.setItem("clinicflow_tenantId", userData.tenantId);
+      } else {
+        localStorage.removeItem("clinicflow_tenantId");
+      }
     }
-    if (userData?.tenantId) {
-      localStorage.setItem("clinicflow_tenantId", userData.tenantId);
-    } else {
-      localStorage.removeItem("clinicflow_tenantId");
-    }
-    setUser(userData);
     return userData;
   };
 
@@ -58,7 +90,7 @@ export const AuthProvider = ({ children }) => {
     return res.data;
   };
 
-  // POST /api/Auth/logout → revoke token & clear cookie
+  // POST /api/Auth/logout → revoke token & clear storage
   const logout = async () => {
     try {
       await authService.logout();
@@ -66,8 +98,9 @@ export const AuthProvider = ({ children }) => {
       console.error("Logout request failed:", e);
     } finally {
       setAccessToken(null);
+      setRefreshTokenFallback(null);
       setUser(null);
-      localStorage.removeItem("clinicflow_refreshToken");
+      localStorage.removeItem("clinicflow_user");
       localStorage.removeItem("clinicflow_tenantId");
     }
   };

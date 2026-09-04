@@ -9,7 +9,7 @@ public record RefreshTokenRequest(string? RefreshToken = null);
 
 public record AuthTokenDto(string AccessToken, string RefreshToken, DateTime ExpiresAt, UserDto User);
 
-public record UserDto(Guid Id, string Name, string Email, string Role, DateTime CreatedAt);
+public record UserDto(Guid Id, string Name, string Email, string Role, DateTime CreatedAt, Guid? TenantId = null);
 
 // ── Commands ──────────────────────────────────────────
 public record RegisterCommand(string Name, string Email, string Password, Guid? TenantId = null) : IRequest<UserDto>;

@@ -36,7 +36,7 @@ public class RegisterCommandHandler : IRequestHandler<RegisterCommand, UserDto>
         await _uow.Users.AddAsync(user, cancellationToken);
         await _uow.SaveChangesAsync(cancellationToken);
 
-        return new UserDto(user.Id, user.Name, user.Email, ((int)user.Role).ToString(), user.CreatedAt);
+        return new UserDto(user.Id, user.Name, user.Email, ((int)user.Role).ToString(), user.CreatedAt, user.TenantId);
     }
 }
 
@@ -78,7 +78,7 @@ public class CreateAdminCommandHandler : IRequestHandler<CreateAdminCommand, Use
         await _uow.Users.AddAsync(user, cancellationToken);
         await _uow.SaveChangesAsync(cancellationToken);
 
-        return new UserDto(user.Id, user.Name, user.Email, ((int)user.Role).ToString(), user.CreatedAt);
+        return new UserDto(user.Id, user.Name, user.Email, ((int)user.Role).ToString(), user.CreatedAt, user.TenantId);
     }
 }
 
@@ -121,7 +121,7 @@ public class LoginCommandHandler : IRequestHandler<LoginCommand, AuthTokenDto>
         await _uow.RefreshTokens.AddAsync(refreshTokenEntity, cancellationToken);
         await _uow.SaveChangesAsync(cancellationToken);
 
-        var userDto = new UserDto(user.Id, user.Name, user.Email, ((int)user.Role).ToString(), user.CreatedAt);
+        var userDto = new UserDto(user.Id, user.Name, user.Email, ((int)user.Role).ToString(), user.CreatedAt, user.TenantId);
         return new AuthTokenDto(accessToken, refreshToken, DateTime.UtcNow.AddMinutes(15), userDto);
     }
 }
@@ -155,6 +155,24 @@ public class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCommand, A
         // Theft / Reuse Detection: Replaying a revoked token invalidates all sessions for this user
         if (tokenRecord.IsRevoked)
         {
+            // Grace period: allow concurrent/duplicate requests (e.g. React StrictMode / multi-tab refresh) within 30s
+            var isWithinGracePeriod = tokenRecord.RevokedAt.HasValue &&
+                tokenRecord.RevokedAt.Value > DateTime.UtcNow.AddSeconds(-30) &&
+                !string.IsNullOrEmpty(tokenRecord.ReplacedByTokenHash);
+
+            if (isWithinGracePeriod)
+            {
+                var userRecord = tokenRecord.User 
+                    ?? await _uow.Users.GetByIdAsync(tokenRecord.UserId, cancellationToken);
+
+                if (userRecord != null)
+                {
+                    var graceAccessToken = _tokenService.GenerateAccessToken(userRecord.Id, userRecord.Email, userRecord.Role, userRecord.TenantId ?? Guid.Empty);
+                    var graceUserDto = new UserDto(userRecord.Id, userRecord.Name, userRecord.Email, ((int)userRecord.Role).ToString(), userRecord.CreatedAt, userRecord.TenantId);
+                    return new AuthTokenDto(graceAccessToken, request.RefreshToken, DateTime.UtcNow.AddMinutes(15), graceUserDto);
+                }
+            }
+
             var activeTokens = await _uow.RefreshTokens.GetAllAsync(
                 r => r.UserId == tokenRecord.UserId && !r.IsRevoked,
                 cancellationToken);
@@ -206,7 +224,7 @@ public class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCommand, A
         await _uow.RefreshTokens.AddAsync(newTokenRecord, cancellationToken);
         await _uow.SaveChangesAsync(cancellationToken);
 
-        var userDto = new UserDto(user.Id, user.Name, user.Email, ((int)user.Role).ToString(), user.CreatedAt);
+        var userDto = new UserDto(user.Id, user.Name, user.Email, ((int)user.Role).ToString(), user.CreatedAt, user.TenantId);
         return new AuthTokenDto(newAccessToken, newRefreshToken, DateTime.UtcNow.AddMinutes(15), userDto);
     }
 }
@@ -269,6 +287,7 @@ public class GetPatientsQueryHandler : IRequestHandler<GetPatientsQuery, IEnumer
             u.Name,
             u.Email,
             ((int)u.Role).ToString(),
-            u.CreatedAt));
+            u.CreatedAt,
+            u.TenantId));
     }
 }

@@ -9,6 +9,13 @@ public interface IEmailService
     Task SendReminderAsync(string to, string title, DateTime date, CancellationToken cancellationToken = default);
 }
 
+public interface IBackgroundEmailService
+{
+    void EnqueueBookingConfirmation(string to, string doctorName, DateTime slotDate);
+    void EnqueueReminder(string to, string title, DateTime date);
+    void EnqueueCustomEmail(string to, string subject, string htmlBody);
+}
+
 public interface ISmsService
 {
     Task SendAsync(string phoneNumber, string message, CancellationToken cancellationToken = default);

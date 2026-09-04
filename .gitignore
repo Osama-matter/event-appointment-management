@@ -79,6 +79,7 @@ Front_End/**/.cache/
 src/ClinicBookingSystem.API/api_log*.txt
 src/ClinicBookingSystem.API/build*.txt
 src/ClinicBookingSystem.API/wwwroot/uploads/
+src/ClinicBookingSystem.API/Storage/
 
 ## Android local/generated files
 Front_End/clinicflow/android/.idea/

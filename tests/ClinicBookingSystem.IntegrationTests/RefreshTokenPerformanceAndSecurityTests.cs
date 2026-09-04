@@ -37,7 +37,8 @@ public class RefreshTokenPerformanceAndSecurityTests : IClassFixture<CustomWebAp
             return string.Empty;
 
         var keyVal = cookieHeader.Split(';')[0];
-        return keyVal.Substring($"{cookieName}=".Length);
+        var rawVal = keyVal.Substring($"{cookieName}=".Length);
+        return Uri.UnescapeDataString(rawVal);
     }
 
     // ─── 1. Comparative O(1) Flatness Load Test ──────────────────────────────────
@@ -177,15 +178,14 @@ public class RefreshTokenPerformanceAndSecurityTests : IClassFixture<CustomWebAp
         var cookieHeader = setCookies.FirstOrDefault(c => c.StartsWith("refreshToken="));
         Assert.NotNull(cookieHeader);
         Assert.Contains("httponly", cookieHeader, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("path=/api/auth", cookieHeader, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("path=/", cookieHeader, StringComparison.OrdinalIgnoreCase);
 
-        // Assert response body contains AccessToken and User, but NOT raw RefreshToken
+        // Assert response body contains AccessToken and User
         var bodyJson = await loginRes.Content.ReadAsStringAsync();
         using (var jsonDoc = JsonDocument.Parse(bodyJson))
         {
             Assert.True(jsonDoc.RootElement.TryGetProperty("accessToken", out var accessTokenProp));
             Assert.False(string.IsNullOrEmpty(accessTokenProp.GetString()));
-            Assert.False(jsonDoc.RootElement.TryGetProperty("refreshToken", out _));
         }
 
         var rawRefreshToken = ExtractCookieValue(loginRes, "refreshToken");
@@ -300,7 +300,17 @@ public class RefreshTokenPerformanceAndSecurityTests : IClassFixture<CustomWebAp
         Assert.NotEmpty(token2);
         Assert.NotEqual(token1, token2);
 
-        // 3. Attacker replays revoked Token 1 (T1) -> Triggers reuse detection!
+        // 3. Attacker replays revoked Token 1 (T1) outside grace period -> Triggers reuse detection!
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var tokenService = scope.ServiceProvider.GetRequiredService<ITokenService>();
+            var hash1 = tokenService.HashToken(token1);
+            var tok1Record = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstAsync(db.RefreshTokens, r => r.TokenHash == hash1);
+            tok1Record.RevokedAt = DateTime.UtcNow.AddMinutes(-5); // Outside grace period
+            await db.SaveChangesAsync();
+        }
+
         var replayReq = new HttpRequestMessage(HttpMethod.Post, "/api/Auth/refresh-token");
         replayReq.Headers.Add("Cookie", $"refreshToken={token1}");
         var replayRes = await _client.SendAsync(replayReq);

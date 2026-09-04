@@ -1,9 +1,11 @@
 import axios from "axios";
 
 // ─── Base config ─────────────────────────────────────────────────────────────
-const defaultApiBaseUrl = "https://localhost:49965/api";
-
-export const API_BASE_URL = "https://localhost:49965/api";
+export const API_BASE_URL =
+  process.env.REACT_APP_API_BASE_URL ||
+  (process.env.NODE_ENV === "production"
+    ? "https://clinicore.runasp.net/api"
+    : "https://localhost:49965/api");
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -21,7 +23,7 @@ export const getFileUrl = (path) => {
   return `${baseUrl}${path.startsWith("/") ? "" : "/"}${path}`;
 };
 
-// ─── In-Memory Access Token Management ───────────────────────────────────────
+// ─── Token Management ────────────────────────────────────────────────────────
 let inMemoryAccessToken = null;
 
 export const setAccessToken = (token) => {
@@ -30,25 +32,37 @@ export const setAccessToken = (token) => {
 
 export const getAccessToken = () => inMemoryAccessToken;
 
+export const setRefreshTokenFallback = (token) => {
+  if (token) {
+    localStorage.setItem("clinicflow_refreshToken", token);
+  } else {
+    localStorage.removeItem("clinicflow_refreshToken");
+  }
+};
+
+export const getRefreshTokenFallback = () => {
+  return localStorage.getItem("clinicflow_refreshToken");
+};
+
 // ─── Single-Flight Refresh Mutex ─────────────────────────────────────────────
 let refreshPromise = null;
 
-export const performRefreshToken = () => {
+export const performRefreshToken = (explicitToken = null) => {
   if (!refreshPromise) {
-    const storedRefreshToken = localStorage.getItem("clinicflow_refreshToken");
+    const tokenToSend = explicitToken || getRefreshTokenFallback();
+    const payload = tokenToSend ? { refreshToken: tokenToSend } : {};
+
     refreshPromise = api
-      .post("/Auth/refresh-token", storedRefreshToken ? { refreshToken: storedRefreshToken } : {})
+      .post("/Auth/refresh-token", payload)
       .then((res) => {
         const { accessToken, refreshToken } = res.data;
-        setAccessToken(accessToken);
-        if (refreshToken) {
-          localStorage.setItem("clinicflow_refreshToken", refreshToken);
-        }
+        if (accessToken) setAccessToken(accessToken);
+        if (refreshToken) setRefreshTokenFallback(refreshToken);
         return res;
       })
       .catch((err) => {
         setAccessToken(null);
-        localStorage.removeItem("clinicflow_refreshToken");
+        setRefreshTokenFallback(null);
         throw err;
       })
       .finally(() => {
@@ -116,9 +130,12 @@ api.interceptors.response.use(
   }
 );
 
-const logoutAndRedirect = () => {
+export const logoutAndRedirect = () => {
   setAccessToken(null);
-  if (window.location.pathname !== "/login") {
+  setRefreshTokenFallback(null);
+  localStorage.removeItem("clinicflow_user");
+  localStorage.removeItem("clinicflow_tenantId");
+  if (window.location.pathname !== "/login" && !window.location.pathname.startsWith("/public-booking")) {
     window.location.href = "/login";
   }
 };
@@ -135,15 +152,23 @@ export const authService = {
   register: (data) =>
     api.post("/Auth/register", data),
 
-  login: (data) =>
-    api.post("/Auth/login", data),
+  login: async (data) => {
+    const res = await api.post("/Auth/login", data);
+    if (res.data?.accessToken) {
+      setAccessToken(res.data.accessToken);
+    }
+    if (res.data?.refreshToken) {
+      setRefreshTokenFallback(res.data.refreshToken);
+    }
+    return res;
+  },
 
-  refreshToken: () =>
-    performRefreshToken(),
+  refreshToken: (token) =>
+    performRefreshToken(token),
 
   logout: () => {
-    const storedRefreshToken = localStorage.getItem("clinicflow_refreshToken");
-    return api.post("/Auth/logout", storedRefreshToken ? { refreshToken: storedRefreshToken } : {});
+    const fallback = getRefreshTokenFallback();
+    return api.post("/Auth/logout", fallback ? { refreshToken: fallback } : {});
   },
 
   createAdmin: (data) => api.post("/Auth/create-admin", {

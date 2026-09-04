@@ -42,6 +42,7 @@ public static class ServiceExtensions
         services.AddScoped<ITenantProvider, TenantProvider>();
         services.AddScoped<ITokenService, TokenService>();
         services.AddScoped<IEmailService, EmailService>();
+        services.AddScoped<IBackgroundEmailService, ClinicBookingSystem.Infrastructure.Services.Background.BackgroundEmailService>();
         services.AddScoped<IReportExportService, ReportExportService>();
         services.AddScoped<IFileService, FileService>();
         services.AddHttpContextAccessor();
